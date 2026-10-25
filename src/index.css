@@ -3,7 +3,87 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
   body {
-    @apply bg-slate-50 text-slate-800 font-sans antialiased;
+    @apply font-sans antialiased text-slate-800;
+    min-height: 100dvh;
+    background-color: #6d28d9;
+    background-image:
+      radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.14) 2px, transparent 0),
+      linear-gradient(135deg, #7c3aed 0%, #c026d3 55%, #f43f5e 100%);
+    background-size: 32px 32px, 100% 100%;
+    background-attachment: fixed;
+  }
+
+  h1, h2, h3, h4 {
+    @apply font-display;
+  }
+}
+
+@layer components {
+  /* Chunky cartoon button: a solid "3D" bottom edge that squashes when pressed. */
+  .btn {
+    @apply relative inline-flex items-center justify-center gap-2 font-display font-bold rounded-2xl px-6 py-3
+      select-none transition-all duration-100 disabled:opacity-50 disabled:cursor-not-allowed;
+    box-shadow: 0 6px 0 var(--btn-edge, #0003), 0 10px 18px -6px rgba(0, 0, 0, 0.35);
+    transform: translateY(0);
+  }
+  .btn:not(:disabled):hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 0 var(--btn-edge, #0003), 0 14px 20px -6px rgba(0, 0, 0, 0.35);
+  }
+  .btn:not(:disabled):active {
+    transform: translateY(5px);
+    box-shadow: 0 1px 0 var(--btn-edge, #0003), 0 2px 6px -2px rgba(0, 0, 0, 0.3);
+  }
+  .btn-primary { @apply bg-violet-500 text-white; --btn-edge: #5b21b6; }
+  .btn-success { @apply bg-emerald-500 text-white; --btn-edge: #047857; }
+  .btn-warning { @apply bg-amber-400 text-amber-950; --btn-edge: #b45309; }
+  .btn-danger  { @apply bg-rose-500 text-white; --btn-edge: #9f1239; }
+  .btn-pink    { @apply bg-pink-500 text-white; --btn-edge: #9d174d; }
+  .btn-sky     { @apply bg-sky-500 text-white; --btn-edge: #0369a1; }
+  .btn-dark    { @apply bg-slate-800 text-white; --btn-edge: #020617; }
+  .btn-light   { @apply bg-white text-slate-700; --btn-edge: #cbd5e1; }
+
+  .btn-icon {
+    @apply btn btn-light p-0 w-12 h-12 rounded-2xl;
+  }
+
+  .card {
+    @apply bg-white rounded-3xl border-4 border-white/70;
+    box-shadow: 0 8px 0 rgba(76, 29, 149, 0.25), 0 20px 40px -12px rgba(30, 0, 60, 0.45);
+  }
+
+  .card-tint {
+    @apply bg-white/15 backdrop-blur-sm rounded-3xl border-2 border-white/30 text-white;
+  }
+
+  .input {
+    @apply w-full bg-violet-50 border-4 border-violet-100 text-slate-800 rounded-2xl px-4 py-3 font-bold
+      placeholder:text-violet-300 focus:outline-none focus:border-violet-400 focus:bg-white transition-colors;
+  }
+
+  .label {
+    @apply block text-sm font-extrabold text-violet-900/70 mb-1.5 ml-1 uppercase tracking-wide;
+  }
+
+  .title-outline {
+    @apply font-display font-bold text-white;
+    text-shadow: 0 4px 0 #4c1d95, 0 8px 20px rgba(30, 0, 60, 0.4);
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-extrabold;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

@@ -1,229 +1,203 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { generateClues, type PuzzleGrid } from '../lib/picross';
-import { ArrowLeft, Plus, Copy } from 'lucide-react';
+import { PALETTE, checkContrast, type PaletteKey } from '../lib/palette';
+import { solveByLogic } from '../lib/solver';
+import { ArrowLeft, Copy, Eraser, CheckCircle2, AlertTriangle, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
 import ImageImporter from '../components/ImageImporter';
+import { sfx } from '../lib/sound';
+
+const PALETTE_ENTRIES = Object.entries(PALETTE) as [PaletteKey, string][];
+const KEY_BY_COLOR = Object.fromEntries(PALETTE_ENTRIES.map(([k, v]) => [v, k])) as Record<string, PaletteKey>;
+
+const emptyGrid = (size: number): PuzzleGrid => Array.from({ length: size }, () => Array(size).fill(null));
 
 export default function Editor() {
   const navigate = useNavigate();
-  const [size, setSize] = useState(5);
-  const [grid, setGrid] = useState<PuzzleGrid>([]);
-  const [colors, setColors] = useState<string[]>(['#1e293b', '#ef4444', '#22c55e', '#3b82f6']);
-  const [activeColor, setActiveColor] = useState<string>('#1e293b');
+  const [size, setSize] = useState(10);
+  const [grid, setGrid] = useState<PuzzleGrid>(() => emptyGrid(10));
+  const [activeColor, setActiveColor] = useState<string>(PALETTE.R);
   const [levelName, setLevelName] = useState('Nuevo Nivel');
+  const [copied, setCopied] = useState(false);
 
-  const [isDrawing, setIsDrawing] = useState(false);
-  const [drawMode, setDrawMode] = useState<'paint' | 'erase'>('paint');
+  const isDrawing = useRef(false);
+  const drawMode = useRef<'paint' | 'erase'>('paint');
 
-  // Initialize grid
   useEffect(() => {
-    setGrid(Array(size).fill(null).map(() => Array(size).fill(null)));
-  }, [size]);
-
-  // Handle global mouse up for drawing
-  useEffect(() => {
-    const handleMouseUp = () => setIsDrawing(false);
-    window.addEventListener('mouseup', handleMouseUp);
-    window.addEventListener('touchend', handleMouseUp);
+    const stop = () => { isDrawing.current = false; };
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
     return () => {
-      window.removeEventListener('mouseup', handleMouseUp);
-      window.removeEventListener('touchend', handleMouseUp);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
     };
   }, []);
 
-  const interact = (r: number, c: number, isStart: boolean) => {
+  const paintCell = (r: number, c: number) => {
     setGrid(prev => {
-      if (!prev || prev.length !== size) return prev;
-      const newGrid = prev.map(row => [...row]);
-      
-      let currentDrawMode = drawMode;
-      if (isStart) {
-        setIsDrawing(true);
-        // If clicking on same color, switch to erase
-        if (newGrid[r][c] === activeColor) {
-          currentDrawMode = 'erase';
-        } else {
-          currentDrawMode = 'paint';
-        }
-        setDrawMode(currentDrawMode);
-      } else if (!isDrawing) {
-        return prev;
-      }
-
-      newGrid[r][c] = currentDrawMode === 'erase' ? null : activeColor;
-      return newGrid;
+      if (prev.length !== size) return prev;
+      const value = drawMode.current === 'erase' ? null : activeColor;
+      if (prev[r][c] === value) return prev;
+      const next = prev.map(row => [...row]);
+      next[r][c] = value;
+      return next;
     });
   };
 
   const handlePointerDown = (e: React.PointerEvent, r: number, c: number) => {
-    if (e.button === 2) {
-      e.preventDefault();
-      // Right click always erases in editor
-      setDrawMode('erase');
-      setIsDrawing(true);
-      setGrid(prev => {
-        const newGrid = prev.map(row => [...row]);
-        newGrid[r][c] = null;
-        return newGrid;
-      });
-      return;
-    }
-    (e.target as HTMLElement).releasePointerCapture(e.pointerId);
-    interact(r, c, true);
-  };
-
-  const handlePointerEnter = (_e: React.PointerEvent, r: number, c: number) => {
-    interact(r, c, false);
-  };
-
-  const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
+    (e.target as HTMLElement).releasePointerCapture?.(e.pointerId);
+    // Right click, the eraser, or clicking the same color erases.
+    const erase = e.button === 2 || activeColor === 'erase' || grid[r][c] === activeColor;
+    drawMode.current = erase ? 'erase' : 'paint';
+    isDrawing.current = true;
+    if (erase) sfx.erase(); else sfx.fill();
+    paintCell(r, c);
   };
 
-  const addColor = () => {
-    const newColor = prompt("Ingresa el color en HEX (ej. #ff00ff)");
-    if (newColor && /^#[0-9A-F]{6}$/i.test(newColor)) {
-      setColors(prev => [...prev, newColor]);
-    } else if (newColor) {
-      alert("Formato invlido. Usa #RRGGBB");
-    }
-  };
-
-  const handleExport = () => {
-    const data = {
-      name: levelName,
-      size,
-      solution: grid
-    };
-    const json = JSON.stringify(data, null, 2);
-    navigator.clipboard.writeText(json);
-    alert("!Cdigo JSON copiado al portapapeles!");
+  const handlePointerEnter = (r: number, c: number) => {
+    if (isDrawing.current) paintCell(r, c);
   };
 
   // Generate real-time clues
-  const { rowClues, colClues } = useMemo(() => {
-    if (grid.length === 0) return { rowClues: [], colClues: [] };
-    return generateClues(grid);
-  }, [grid]);
+  const { rowClues, colClues } = useMemo(() => generateClues(grid), [grid]);
+
+  // Live quality checks: contrast between used colors and logical solvability.
+  const usedColors = useMemo(() => [...new Set(grid.flat().filter((c): c is string => !!c))], [grid]);
+  const contrastProblems = useMemo(() => checkContrast(usedColors), [usedColors]);
+  const solveResult = useMemo(() => solveByLogic(rowClues, colClues), [rowClues, colClues]);
+  const ambiguous = solveResult.grid.flat().filter(v => v === undefined).length;
+  const isEmpty = usedColors.length === 0;
+
+  const handleExport = () => {
+    const art = grid.map(row => row.map(cell => (cell ? KEY_BY_COLOR[cell] ?? '?' : '.')).join(''));
+    const slug = levelName.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const snippet = `  { slug: '${slug}', name: '${levelName.replace(/'/g, "\\'")}', art: art([\n${art.map(l => `    '${l}',`).join('\n')}\n  ]) },\n`;
+    navigator.clipboard.writeText(snippet);
+    sfx.success();
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
+  };
+
+  const cellPx = size <= 5 ? 40 : size <= 10 ? 30 : 24;
 
   return (
     <div className="flex-1 flex flex-col pt-4 pb-12 px-4 w-full max-w-6xl mx-auto">
-      <div className="flex items-center justify-between mb-8">
-        <button onClick={() => navigate('/')} className="p-2 bg-white hover:bg-slate-100 rounded-full shadow-sm transition-colors border border-slate-200">
-          <ArrowLeft size={24} className="text-slate-800" />
+      <div className="flex items-center gap-4 mb-6 pr-28">
+        <button onClick={() => navigate('/')} className="btn-icon" aria-label="Volver">
+          <ArrowLeft size={24} />
         </button>
-        <div className="text-center">
-          <h2 className="text-3xl font-black text-indigo-600 tracking-widest">CREADOR DE NIVELES</h2>
-        </div>
-        <button onClick={handleExport} className="p-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-lg transition-colors flex gap-2 font-bold">
-          <Copy size={20} /> Exportar
-        </button>
+        <h2 className="title-outline text-3xl sm:text-4xl">Creador de niveles</h2>
       </div>
 
-      <div className="flex flex-col md:flex-row gap-8 items-start justify-center">
+      <div className="flex flex-col md:flex-row gap-6 items-start justify-center">
         {/* Controls Sidebar */}
-        <div className="w-full md:w-64 bg-white p-6 rounded-3xl shadow-xl border border-slate-200 space-y-6 shrink-0">
+        <div className="w-full md:w-72 card p-5 space-y-5 shrink-0">
           <div>
-            <label className="block text-sm font-bold text-slate-600 mb-1">Nombre del Nivel</label>
-            <input 
-              type="text" 
-              value={levelName}
-              onChange={e => setLevelName(e.target.value)}
-              className="w-full bg-slate-50 border-2 border-slate-200 rounded-xl px-4 py-2 font-bold"
-            />
+            <label className="label">Nombre del nivel</label>
+            <input type="text" value={levelName} onChange={e => setLevelName(e.target.value)} className="input" />
           </div>
 
           <div>
-            <label className="block text-sm font-bold text-slate-600 mb-1">Tamao</label>
-            <select 
-              value={size}
-              onChange={e => setSize(Number(e.target.value))}
-              className="w-full bg-slate-50 border-2 border-slate-200 rounded-xl px-4 py-2 font-bold"
-            >
-              <option value={5}>5 x 5</option>
-              <option value={10}>10 x 10</option>
-              <option value={15}>15 x 15</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-sm font-bold text-slate-600 mb-2">Paleta de Colores</label>
-            <div className="flex flex-wrap gap-2">
-              {colors.map(color => (
+            <label className="label">Tamaño</label>
+            <div className="flex gap-2">
+              {[5, 10, 15].map(n => (
                 <button
-                  key={color}
-                  onClick={() => setActiveColor(color)}
+                  key={n}
+                  onClick={() => { setSize(n); setGrid(emptyGrid(n)); sfx.click(); }}
                   className={clsx(
-                    "w-10 h-10 rounded-full transition-transform border-4",
-                    activeColor === color ? "scale-110 border-slate-800 shadow-md" : "scale-100 border-transparent opacity-50 hover:opacity-100"
+                    'flex-1 py-2 rounded-xl border-4 font-display font-bold transition-all',
+                    size === n ? 'border-violet-400 bg-violet-500 text-white' : 'border-slate-100 text-slate-500 hover:border-violet-200'
                   )}
-                  style={{ backgroundColor: color }}
+                >
+                  {n}x{n}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="label">Paleta</label>
+            <div className="grid grid-cols-6 gap-2">
+              {PALETTE_ENTRIES.map(([key, color]) => (
+                <button
+                  key={key}
+                  onClick={() => { setActiveColor(color); sfx.pickColor(); }}
+                  title={key}
+                  className={clsx(
+                    'aspect-square rounded-xl border-4 transition-transform',
+                    activeColor === color ? 'border-slate-800 scale-110' : 'border-white hover:scale-105'
+                  )}
+                  style={{ backgroundColor: color, boxShadow: 'inset 0 -3px 0 rgba(0,0,0,0.2)' }}
                 />
               ))}
-              <button 
-                onClick={addColor}
-                className="w-10 h-10 rounded-full border-2 border-dashed border-slate-400 flex items-center justify-center text-slate-400 hover:border-slate-600 hover:text-slate-600 transition-colors"
-              >
-                <Plus size={20} />
-              </button>
-              
-              <button 
-                onClick={() => setActiveColor('erase')}
+              <button
+                onClick={() => { setActiveColor('erase'); sfx.click(); }}
                 className={clsx(
-                  "w-10 h-10 rounded-full flex items-center justify-center font-bold border-2 transition-colors ml-auto",
-                  activeColor === 'erase' ? "bg-red-100 border-red-500 text-red-700 shadow-md scale-110" : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
+                  'aspect-square rounded-xl flex items-center justify-center border-4 transition-transform',
+                  activeColor === 'erase' ? 'bg-rose-100 border-rose-500 text-rose-600 scale-110' : 'bg-white border-slate-200 text-slate-500'
                 )}
                 title="Borrador"
               >
-                X
+                <Eraser size={18} />
               </button>
             </div>
           </div>
 
+          {/* Quality checks */}
+          {!isEmpty && (
+            <div className="space-y-2 text-sm font-bold">
+              {contrastProblems.length === 0 ? (
+                <div className="flex items-center gap-2 text-emerald-600"><CheckCircle2 size={18} /> Colores fáciles de distinguir</div>
+              ) : (
+                <div className="flex items-start gap-2 text-amber-600"><AlertTriangle size={18} className="shrink-0" /> Hay colores muy parecidos; cambia uno.</div>
+              )}
+              {solveResult.solved ? (
+                <div className="flex items-center gap-2 text-emerald-600"><CheckCircle2 size={18} /> Se resuelve con lógica</div>
+              ) : (
+                <div className="flex items-start gap-2 text-amber-600"><AlertTriangle size={18} className="shrink-0" /> {ambiguous} celdas ambiguas (marcadas con ?)</div>
+              )}
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <button onClick={handleExport} disabled={isEmpty} className="btn btn-primary flex-1">
+              <Copy size={18} /> {copied ? '¡Copiado!' : 'Exportar'}
+            </button>
+            <button onClick={() => { setGrid(emptyGrid(size)); sfx.erase(); }} className="btn btn-light w-12 p-0" aria-label="Limpiar">
+              <Trash2 size={18} />
+            </button>
+          </div>
+          <p className="text-xs text-slate-400 font-bold">Copia el nivel en el formato de <code>src/lib/levels.ts</code>.</p>
+
           {/* Subcomponent for Image Import */}
-          <ImageImporter 
-            gridSize={size} 
-            onImport={(pixels, importedColors) => {
-              setGrid(pixels);
-              
-              // Merge imported colors with existing ones
-              setColors(prev => {
-                const s = new Set([...prev, ...importedColors]);
-                // Limit to roughly 12 colors so palette doesn't overflow wildly
-                return Array.from(s).slice(0, 16);
-              });
-              
-              // Switch to the first imported color or erase
-              if (importedColors.length > 0) {
-                setActiveColor(importedColors[0]);
-              }
-            }} 
+          <ImageImporter
+            gridSize={size}
+            onImport={(pixels) => setGrid(pixels)}
           />
         </div>
 
         {/* Editor Grid */}
-        <div className="flex-1 bg-white p-6 rounded-3xl shadow-xl border border-slate-200 overflow-auto flex justify-center">
-          {grid.length > 0 && (
-            <div 
-              className="grid gap-[1px] bg-slate-300 border-2 border-slate-600 select-none w-fit"
-              style={{ 
-                gridTemplateColumns: `auto repeat(${size}, minmax(1.5rem, 2rem))`,
-                gridTemplateRows: `auto repeat(${size}, minmax(1.5rem, 2rem))`
+        <div className="flex-1 card p-5 overflow-auto flex justify-center">
+          {grid.length === size && (
+            <div
+              className="grid select-none w-fit"
+              style={{
+                gridTemplateColumns: `auto repeat(${size}, ${cellPx}px)`,
+                gridTemplateRows: `auto repeat(${size}, ${cellPx}px)`
               }}
-              onContextMenu={handleContextMenu}
+              onContextMenu={e => e.preventDefault()}
             >
-              {/* Top-left empty corner */}
-              <div className="bg-white"></div>
+              <div />
 
-              {/* Top Clues */}
               {colClues.map((clueArr, cIndex) => (
-                <div key={`col-${cIndex}`} className="flex flex-col justify-end items-center pb-1 gap-[1px] bg-slate-50 text-sm border-b border-slate-300">
+                <div key={`col-${cIndex}`} className="flex flex-col justify-end items-center pb-1 gap-[2px]">
                   {clueArr.map((clue, idx) => (
-                    <span 
-                      key={idx} 
-                      className="font-black w-4 h-4 flex items-center justify-center rounded-[2px] text-[10px]"
-                      style={clue.color === 'transparent' ? { color: 'transparent' } : { backgroundColor: clue.color, color: '#fff', textShadow: '0 0 2px rgba(0,0,0,0.8)' }}
+                    <span
+                      key={idx}
+                      className="font-display font-bold w-5 h-5 flex items-center justify-center rounded text-[11px]"
+                      style={clue.color === 'transparent' ? { color: '#cbd5e1' } : { backgroundColor: clue.color, color: '#fff', textShadow: '0 1px 1px rgba(0,0,0,0.5)' }}
                     >
                       {clue.count}
                     </span>
@@ -231,40 +205,37 @@ export default function Editor() {
                 </div>
               ))}
 
-              {/* Rows */}
               {rowClues.map((clueArr, rIndex) => (
                 <React.Fragment key={`row-${rIndex}`}>
-                  {/* Left Clues */}
-                  <div className="flex justify-end items-center pr-2 gap-[1px] bg-slate-50 text-sm border-r border-slate-300">
+                  <div className="flex justify-end items-center pr-1.5 gap-[2px]">
                     {clueArr.map((clue, idx) => (
-                      <span 
-                        key={idx} 
-                        className="font-black w-4 h-4 flex items-center justify-center rounded-[2px] text-[10px]"
-                        style={clue.color === 'transparent' ? { color: 'transparent' } : { backgroundColor: clue.color, color: '#fff', textShadow: '0 0 2px rgba(0,0,0,0.8)' }}
+                      <span
+                        key={idx}
+                        className="font-display font-bold w-5 h-5 flex items-center justify-center rounded text-[11px]"
+                        style={clue.color === 'transparent' ? { color: '#cbd5e1' } : { backgroundColor: clue.color, color: '#fff', textShadow: '0 1px 1px rgba(0,0,0,0.5)' }}
                       >
                         {clue.count}
                       </span>
                     ))}
                   </div>
 
-                  {/* Grid Cells */}
                   {grid[rIndex].map((cellColor, cIndex) => {
-                    const isRightBorder = (cIndex + 1) % 5 === 0 && cIndex !== size - 1;
-                    const isBottomBorder = (rIndex + 1) % 5 === 0 && rIndex !== size - 1;
+                    const unsure = !isEmpty && !solveResult.solved && solveResult.grid[rIndex]?.[cIndex] === undefined;
                     return (
                       <div
                         key={`cell-${rIndex}-${cIndex}`}
                         onPointerDown={(e) => handlePointerDown(e, rIndex, cIndex)}
-                        onPointerEnter={(e) => handlePointerEnter(e, rIndex, cIndex)}
+                        onPointerEnter={() => handlePointerEnter(rIndex, cIndex)}
                         className={clsx(
-                          "w-6 h-6 sm:w-8 sm:h-8 cursor-crosshair transition-colors hover:opacity-80 bg-white",
-                          isRightBorder ? "border-r-2 border-r-slate-400" : "",
-                          isBottomBorder ? "border-b-2 border-b-slate-400" : ""
+                          'relative cursor-crosshair touch-none border-r border-b border-slate-200 flex items-center justify-center',
+                          cIndex === 0 && 'border-l-2 border-l-slate-500',
+                          rIndex === 0 && 'border-t-2 border-t-slate-500',
+                          (cIndex + 1) % 5 === 0 && 'border-r-2 border-r-slate-500',
+                          (rIndex + 1) % 5 === 0 && 'border-b-2 border-b-slate-500'
                         )}
-                        style={{
-                          backgroundColor: cellColor || '#ffffff'
-                        }}
+                        style={{ backgroundColor: cellColor || '#ffffff' }}
                       >
+                        {unsure && <span className="text-amber-500 font-black text-xs pointer-events-none drop-shadow">?</span>}
                       </div>
                     );
                   })}

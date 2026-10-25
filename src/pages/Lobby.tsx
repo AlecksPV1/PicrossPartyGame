@@ -1,8 +1,25 @@
 import { useParams, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Users, Play, Crown } from 'lucide-react';
+import { ArrowLeft, Users, Play, Crown, Swords, Zap, Palette } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { ref, update } from 'firebase/database';
+import clsx from 'clsx';
+import { db } from '../lib/firebase';
 import { type RoomData, subscribeToRoom, getLocalPlayerId, startVoting, startFrenzy, startMasterpiece } from '../lib/room';
+import { Avatar, Loading } from '../components/ui';
+import { sfx } from '../lib/sound';
+
+const MODES = [
+  { id: 'classic', name: 'Clásico', desc: 'Voten un dibujo y compitan por terminarlo primero.', icon: Swords, color: 'violet' },
+  { id: 'frenzy', name: 'Frenesí', desc: '3 minutos para resolver todos los puzles que puedas.', icon: Zap, color: 'amber' },
+  { id: 'masterpiece', name: 'Grandes Obras', desc: 'Todos juntos pintan una pintura famosa por partes.', icon: Palette, color: 'emerald' },
+] as const;
+
+const MODE_STYLES = {
+  violet: { active: 'border-violet-400 bg-violet-50 text-violet-700', icon: 'bg-violet-500' },
+  amber: { active: 'border-amber-400 bg-amber-50 text-amber-700', icon: 'bg-amber-400' },
+  emerald: { active: 'border-emerald-400 bg-emerald-50 text-emerald-700', icon: 'bg-emerald-500' },
+};
 
 export default function Lobby() {
   const { roomId } = useParams();
@@ -29,15 +46,21 @@ export default function Lobby() {
     }
   }, [room?.state, roomId, navigate]);
 
-  if (loading) {
-    return <div className="flex-1 flex items-center justify-center">Cargando sala...</div>;
-  }
+  // Little jingle whenever someone joins.
+  const playerCount = Object.keys(room?.players || {}).length;
+  const prevCount = useRef(playerCount);
+  useEffect(() => {
+    if (playerCount > prevCount.current) sfx.join();
+    prevCount.current = playerCount;
+  }, [playerCount]);
+
+  if (loading) return <Loading text="Cargando sala..." />;
 
   if (!room) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center space-y-4">
-        <h2 className="text-2xl font-bold text-red-600">Sala no encontrada o cerrada</h2>
-        <button onClick={() => navigate('/')} className="px-6 py-2 bg-slate-200 rounded-xl font-bold text-slate-800">Volver al Inicio</button>
+      <div className="flex-1 flex flex-col items-center justify-center gap-6 p-4">
+        <h2 className="title-outline text-4xl text-center">Sala no encontrada o cerrada</h2>
+        <button onClick={() => navigate('/')} className="btn btn-light">Volver al inicio</button>
       </div>
     );
   }
@@ -47,9 +70,17 @@ export default function Lobby() {
   const numPlayers = players.length;
   // If host is not playing, they don't count towards the required player limit
   const playingCount = room.hostIsPlaying ? numPlayers : numPlayers - (isHost ? 1 : 0);
+  const currentMode = room.gameMode || 'classic';
+  const modeInfo = MODES.find(m => m.id === currentMode)!;
+
+  const setRoomField = (fields: Partial<RoomData>) => {
+    sfx.click();
+    update(ref(db, `rooms/${roomId}`), fields);
+  };
 
   const handleStartVoting = async () => {
     if (isHost && roomId) {
+      sfx.whoosh();
       if (room.gameMode === 'frenzy') {
         await startFrenzy(roomId);
       } else if (room.gameMode === 'masterpiece') {
@@ -62,134 +93,129 @@ export default function Lobby() {
 
   return (
     <div className="flex-1 flex flex-col pt-4 pb-12 px-4 max-w-5xl mx-auto w-full">
-      <div className="flex items-center justify-between mb-8">
-        <button 
-          onClick={() => navigate('/')}
-          className="p-2 bg-white hover:bg-slate-100 rounded-full shadow-sm transition-colors border border-slate-200"
-        >
-          <ArrowLeft size={24} className="text-slate-800" />
+      <div className="flex items-center justify-between mb-6 pr-28">
+        <button onClick={() => navigate('/')} className="btn-icon" aria-label="Volver">
+          <ArrowLeft size={24} />
         </button>
         <div className="text-center">
-          <h2 className="text-sm font-bold text-slate-500 uppercase tracking-widest">Sala</h2>
-          <div className="text-4xl font-black text-indigo-600 tracking-widest">{roomId}</div>
+          <div className="text-xs font-extrabold text-white/80 uppercase tracking-[0.3em]">Sala</div>
+          <div className="title-outline text-5xl tracking-widest">{roomId}</div>
         </div>
-        <div className="w-10"></div>
+        <div className="w-12" />
       </div>
 
-      <div className="flex-1 flex flex-col md:flex-row gap-8">
-        <div className="md:w-1/3 flex flex-col items-center p-6 bg-white rounded-3xl shadow-xl border border-slate-200">
-          <h3 className="text-lg font-bold text-slate-600 mb-4">Invita a tus amigos</h3>
-          <div className="bg-slate-50 p-4 rounded-2xl mb-4 border border-slate-100">
-            <QRCodeSVG 
-              value={`${window.location.origin}/?join=${roomId}`} 
+      <div className="flex-1 flex flex-col md:flex-row gap-6">
+        <div className="md:w-1/3 flex flex-col items-center p-6 card animate-zoom-in">
+          <h3 className="text-xl font-bold text-violet-700 mb-4">¡Invita a tus amigos!</h3>
+          <div className="bg-white p-3 rounded-2xl mb-4 border-4 border-violet-100">
+            <QRCodeSVG
+              value={`${window.location.origin}/?join=${roomId}`}
               size={180}
               level="H"
+              fgColor="#4c1d95"
             />
           </div>
-          <p className="text-sm text-slate-500 text-center">
-            Escanea el código o entra en<br/>
-            <span className="font-bold text-indigo-500">{window.location.host}</span><br/>
-            y usa el PIN: <span className="font-black text-slate-800 text-lg">{roomId}</span>
+          <p className="text-sm text-slate-500 text-center font-bold">
+            Escanea el código o entra en<br />
+            <span className="text-violet-500">{window.location.host}</span><br />
+            con el PIN <span className="font-display text-2xl text-slate-800 tracking-widest">{roomId}</span>
           </p>
         </div>
 
-        <div className="md:flex-1 flex flex-col">
-          <div className="flex items-center gap-2 mb-4">
-            <Users className="text-indigo-500" />
-            <h3 className="text-xl font-bold text-slate-800">Jugadores ({playingCount})</h3>
-          </div>
-          
-          <div className="flex-1 bg-white rounded-3xl shadow-xl border border-slate-200 p-4 space-y-2 overflow-y-auto max-h-[400px]">
-            {players.length === 0 && <div className="text-slate-400 font-bold text-center mt-8">Esperando jugadores...</div>}
-            {players.map((p) => (
-              <div key={p.id} className="flex items-center justify-between bg-slate-50 p-3 rounded-xl border border-slate-100">
-                <div className="flex items-center gap-3">
-                  <span className="font-bold text-lg text-slate-800">{p.name} {p.id === localPlayerId ? "(Tú)" : ""}</span>
-                  {p.isHost && <Crown size={16} className="text-yellow-500" />}
+        <div className="md:flex-1 flex flex-col gap-6">
+          <div className="card p-5">
+            <div className="flex items-center gap-2 mb-4">
+              <Users className="text-violet-500" />
+              <h3 className="text-xl font-bold text-slate-800">Jugadores</h3>
+              <span className="chip bg-violet-100 text-violet-700 ml-auto">{playingCount}</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[300px] overflow-y-auto">
+              {players.length === 0 && <div className="text-slate-400 font-bold text-center py-8 col-span-full">Esperando jugadores...</div>}
+              {players.map((p, i) => (
+                <div
+                  key={p.id}
+                  className="flex items-center gap-3 bg-violet-50 p-2.5 rounded-2xl animate-pop-in"
+                  style={{ animationDelay: `${i * 60}ms` }}
+                >
+                  <Avatar id={p.id} name={p.name} />
+                  <span className="font-extrabold text-slate-800 truncate">{p.name}</span>
+                  {p.id === localPlayerId && <span className="chip bg-white text-violet-500 text-xs">Tú</span>}
+                  {p.isHost && <Crown size={18} className="text-amber-500 ml-auto shrink-0" fill="currentColor" />}
                 </div>
-                <span className="text-xs bg-indigo-100 text-indigo-700 px-3 py-1 rounded-lg font-bold">En la sala</span>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
 
-          {isHost && (
-            <div className="mt-6 bg-white rounded-3xl shadow-xl border border-slate-200 p-4">
-              <h3 className="text-xl font-bold text-slate-800 mb-4">Modo de Juego</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-                <button 
-                  onClick={async () => {
-                    const { ref, update } = await import('firebase/database');
-                    const { db } = await import('../lib/firebase');
-                    await update(ref(db, `rooms/${roomId}`), { gameMode: 'classic' });
-                  }}
-                  className={`p-3 rounded-xl border-2 font-bold text-sm transition-colors ${room.gameMode === 'classic' || !room.gameMode ? 'bg-indigo-50 border-indigo-500 text-indigo-700' : 'border-slate-200 text-slate-500 hover:border-indigo-300'}`}
-                >
-                  Clásico
-                </button>
-                <button 
-                  onClick={async () => {
-                    const { ref, update } = await import('firebase/database');
-                    const { db } = await import('../lib/firebase');
-                    await update(ref(db, `rooms/${roomId}`), { gameMode: 'frenzy' });
-                  }}
-                  className={`p-3 rounded-xl border-2 font-bold text-sm transition-colors ${room.gameMode === 'frenzy' ? 'bg-orange-50 border-orange-500 text-orange-700' : 'border-slate-200 text-slate-500 hover:border-orange-300'}`}
-                >
-                  Frenesí
-                </button>
-                <button 
-                  onClick={async () => {
-                    const { ref, update } = await import('firebase/database');
-                    const { db } = await import('../lib/firebase');
-                    await update(ref(db, `rooms/${roomId}`), { gameMode: 'masterpiece' });
-                  }}
-                  className={`p-3 rounded-xl border-2 font-bold text-sm transition-colors ${room.gameMode === 'masterpiece' ? 'bg-emerald-50 border-emerald-500 text-emerald-700' : 'border-slate-200 text-slate-500 hover:border-emerald-300'}`}
-                >
-                  Grandes Obras
-                </button>
+          {isHost ? (
+            <div className="card p-5">
+              <h3 className="text-xl font-bold text-slate-800 mb-4">Modo de juego</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {MODES.map(mode => {
+                  const active = currentMode === mode.id;
+                  const styles = MODE_STYLES[mode.color];
+                  return (
+                    <button
+                      key={mode.id}
+                      onClick={() => setRoomField({ gameMode: mode.id })}
+                      className={clsx(
+                        'flex sm:flex-col items-center sm:items-start gap-3 p-3 rounded-2xl border-4 text-left transition-all',
+                        active ? `${styles.active} scale-[1.03]` : 'border-slate-100 text-slate-500 hover:border-slate-200'
+                      )}
+                    >
+                      <span className={clsx('w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0', active ? styles.icon : 'bg-slate-300')}>
+                        <mode.icon size={22} />
+                      </span>
+                      <span>
+                        <span className="block font-display font-bold text-lg leading-tight">{mode.name}</span>
+                        <span className="block text-xs font-bold opacity-80 mt-0.5">{mode.desc}</span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-              
-              {(!room.gameMode || room.gameMode === 'classic') && (
-                <div className="mt-4">
-                  <label className="block text-sm font-bold text-slate-600 mb-1">Rondas</label>
-                  <select 
-                    value={room.totalRounds || 3} 
-                    onChange={async (e) => {
-                      const { ref, update } = await import('firebase/database');
-                      const { db } = await import('../lib/firebase');
-                      await update(ref(db, `rooms/${roomId}`), { totalRounds: Number(e.target.value) });
-                    }}
-                    className="w-full bg-slate-50 border-2 border-slate-200 text-slate-800 rounded-xl px-4 py-3 font-bold focus:outline-none focus:border-indigo-500"
-                  >
-                    <option value={1}>1 Ronda</option>
-                    <option value={3}>3 Rondas</option>
-                    <option value={5}>5 Rondas</option>
-                  </select>
+
+              {currentMode === 'classic' && (
+                <div className="mt-5">
+                  <label className="label">Rondas</label>
+                  <div className="flex gap-2">
+                    {[1, 3, 5].map(n => (
+                      <button
+                        key={n}
+                        onClick={() => setRoomField({ totalRounds: n })}
+                        className={clsx(
+                          'flex-1 py-2 rounded-xl border-4 font-display font-bold text-lg transition-all',
+                          (room.totalRounds || 3) === n ? 'border-violet-400 bg-violet-500 text-white' : 'border-slate-100 text-slate-500 hover:border-violet-200'
+                        )}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
-          )}
-
-          {!isHost && (
-             <div className="mt-6 bg-white rounded-3xl shadow-xl border border-slate-200 p-4 text-center">
-               <span className="text-sm font-bold text-slate-500 uppercase">Modo Seleccionado</span>
-               <div className="text-xl font-black text-indigo-600 mt-1">
-                 {room.gameMode === 'frenzy' ? 'Frenesí' : room.gameMode === 'masterpiece' ? 'Grandes Obras' : 'Clásico'}
-               </div>
-             </div>
+          ) : (
+            <div className="card p-5 flex items-center gap-4">
+              <span className={clsx('w-14 h-14 rounded-2xl flex items-center justify-center text-white', MODE_STYLES[modeInfo.color].icon)}>
+                <modeInfo.icon size={30} />
+              </span>
+              <div>
+                <span className="text-xs font-extrabold text-slate-400 uppercase tracking-wide">Modo seleccionado</span>
+                <div className="text-2xl font-display font-bold text-slate-800">{modeInfo.name}</div>
+                <div className="text-sm font-bold text-slate-500">{modeInfo.desc}</div>
+              </div>
+            </div>
           )}
 
           {isHost ? (
-            <button 
-              onClick={handleStartVoting}
-              disabled={playingCount < 1}
-              className="mt-6 w-full flex items-center justify-center gap-2 bg-green-500 hover:bg-green-600 text-white font-black py-4 px-6 rounded-2xl shadow-lg transition-transform active:scale-95 disabled:opacity-50"
-            >
-              <Play size={24} />
-              <span>{room.gameMode === 'frenzy' ? 'Empezar Frenesí' : room.gameMode === 'masterpiece' ? 'Empezar Obra' : 'Empezar Votación'}</span>
+            <button onClick={handleStartVoting} disabled={playingCount < 1} className="btn btn-success w-full text-2xl py-5">
+              <Play size={28} fill="currentColor" />
+              {room.gameMode === 'frenzy' ? '¡Empezar Frenesí!' : room.gameMode === 'masterpiece' ? '¡Empezar Obra!' : '¡Empezar votación!'}
             </button>
           ) : (
-            <div className="mt-6 w-full text-center p-4 bg-yellow-50 border border-yellow-200 text-yellow-700 rounded-2xl font-bold animate-pulse shadow-sm">
-              Esperando al Host para iniciar...
+            <div className="card-tint p-4 text-center font-display font-semibold text-lg animate-pulse">
+              Esperando a que el host inicie la partida...
             </div>
           )}
         </div>

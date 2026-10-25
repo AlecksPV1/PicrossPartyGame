@@ -1,28 +1,11 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Upload, X, ZoomIn, Copy } from 'lucide-react';
 import { generateClues } from '../lib/picross';
+import { nearestPaletteColor } from '../lib/palette';
 
 interface ImageImporterProps {
   gridSize: number; // The target dimensions (e.g. 15 for 15x15) - used for single mode
   onImport: (pixels: (string | null)[][], colors: string[]) => void;
-}
-
-// Convert RGB to HEX
-function rgbToHex(r: number, g: number, b: number) {
-  return "#" + (1 << 24 | r << 16 | g << 8 | b).toString(16).slice(1);
-}
-
-// Simple color quantization (round to nearest block of colors)
-function quantizeColor(r: number, g: number, b: number) {
-  const step = 64; 
-  const qr = Math.round(r / step) * step;
-  const qg = Math.round(g / step) * step;
-  const qb = Math.round(b / step) * step;
-  return rgbToHex(
-    Math.min(255, qr), 
-    Math.min(255, qg), 
-    Math.min(255, qb)
-  );
 }
 
 export default function ImageImporter({ gridSize, onImport }: ImageImporterProps) {
@@ -120,7 +103,7 @@ export default function ImageImporter({ gridSize, onImport }: ImageImporterProps
         const A = imgData[i+3];
 
         if (A > 128 && !(R > 240 && G > 240 && B > 240)) {
-          pCtx.fillStyle = quantizeColor(R, G, B);
+          pCtx.fillStyle = nearestPaletteColor(R, G, B);
           pCtx.fillRect(c * cellW, r * cellH, cellW, cellH);
         }
       }
@@ -203,7 +186,7 @@ export default function ImageImporter({ gridSize, onImport }: ImageImporterProps
         const A = imgData[i+3];
 
         if (A > 128 && !(R > 240 && G > 240 && B > 240)) {
-          const hex = quantizeColor(R, G, B);
+          const hex = nearestPaletteColor(R, G, B);
           row.push(hex);
           colorSet.add(hex);
         } else {
@@ -263,7 +246,7 @@ export default function ImageImporter({ gridSize, onImport }: ImageImporterProps
   };
 
   return (
-    <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 mt-4 space-y-4">
+    <div className="bg-violet-50 p-4 rounded-2xl border-4 border-violet-100 space-y-4">
       <div className="flex items-center justify-between">
         <h3 className="font-bold text-slate-800 flex items-center gap-2"><Upload size={18} /> Importar Imagen</h3>
       </div>
@@ -292,7 +275,7 @@ export default function ImageImporter({ gridSize, onImport }: ImageImporterProps
             </button>
           </div>
 
-          <div className="flex flex-col md:flex-row gap-4 justify-center items-center">
+          <div className="flex flex-col gap-4 justify-center items-center">
             <div className="text-center">
               <span className="text-xs font-bold text-slate-500 mb-1 block">Original</span>
               <canvas 
@@ -356,11 +339,11 @@ export default function ImageImporter({ gridSize, onImport }: ImageImporterProps
 
           <div className="flex gap-2">
             {!isCollage ? (
-              <button onClick={processSingle} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 rounded-xl transition-colors">
+              <button onClick={processSingle} className="btn btn-primary flex-1 py-2 text-sm">
                 Convertir a Pixel Art
               </button>
             ) : (
-              <button onClick={processCollageAndExport} className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 rounded-xl transition-colors flex items-center justify-center gap-2">
+              <button onClick={processCollageAndExport} className="btn btn-success flex-1 py-2 text-sm">
                 <Copy size={18} /> Exportar Collage Completo
               </button>
             )}

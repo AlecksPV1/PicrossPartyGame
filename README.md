@@ -1,32 +1,35 @@
-# React + TypeScript + Vite
+# Party Picross
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Juego de nonogramas (picross) a color para jugar en grupo desde el celular. Un host crea una sala, los demás entran con el PIN o el QR y compiten en tres modos:
 
-Currently, two official plugins are available:
+- **Clásico**: se vota un dibujo por ronda y gana quien lo termine primero.
+- **Frenesí**: 3 minutos para resolver todos los tableros aleatorios posibles.
+- **Grandes Obras**: modo cooperativo; todos pintan juntos una pintura famosa dividida en secciones de 10x10.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Desarrollo
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm install
+npm run dev           # servidor de desarrollo
+npm run build         # compilación de producción
+npm run check-levels  # valida niveles y obras maestras
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Niveles
+
+- `src/lib/palette.ts`: paleta curada. Cada color tiene una letra (`R` rojo, `B` azul, etc.).
+- `src/lib/levels.ts`: niveles clásicos dibujados como mapas de letras (`.` = vacío).
+- `src/lib/collages.ts`: obras maestras pintadas con funciones y divididas en secciones.
+
+Después de editar niveles ejecuta `npm run check-levels`. El script verifica que:
+
+1. los colores de cada nivel se distingan bien entre sí y del fondo (distancia CIEDE2000), y
+2. el puzle se resuelva solo con lógica, sin adivinar (solución única).
+
+Con `npm run check-levels -- --preview vista.png` también genera una imagen con todos los dibujos.
+
+El **Creador** (`/editor`) hace las mismas validaciones en vivo y exporta el nivel en el formato de `levels.ts`.
+
+## Sonido
+
+Todos los efectos y la música se sintetizan con Web Audio en `src/lib/sound.ts`, sin archivos de audio. Los botones de la esquina superior derecha silencian la música y los efectos por separado.

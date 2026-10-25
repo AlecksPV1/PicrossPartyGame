@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { type RoomData, subscribeToRoom, getLocalPlayerId } from '../lib/room';
 import { PREDEFINED_LEVELS } from '../lib/levels';
@@ -7,7 +7,10 @@ import { type PicrossPuzzle, generateRandomPuzzle } from '../lib/picross';
 import PicrossBoard from '../components/PicrossBoard';
 import { ref, update } from 'firebase/database';
 import { db } from '../lib/firebase';
-import { Timer, CheckCircle, PenTool, AlertTriangle, Trophy } from 'lucide-react';
+import { Timer, CheckCircle, PenTool, AlertTriangle, Trophy, Zap, Medal } from 'lucide-react';
+import clsx from 'clsx';
+import { Avatar, Confetti, Countdown, Loading } from '../components/ui';
+import { sfx } from '../lib/sound';
 
 type MasterpieceView = 'matrix' | 'zoomin' | 'playing' | 'zoomout';
 
@@ -58,6 +61,7 @@ export default function Game() {
         // Short delay to show matrix, then zoom in
         const timer = setTimeout(() => {
           setMpView('zoomin');
+          sfx.whoosh();
           setTimeout(() => setMpView('playing'), 1500);
         }, 2000);
         return () => clearTimeout(timer);
@@ -205,6 +209,7 @@ export default function Game() {
     
     if (room.gameMode === 'frenzy') {
       const newScore = (room.players[localPlayerId]?.score || 0) + 10;
+      setFrenzyBonus(b => b + 1);
       await update(ref(db), { [`rooms/${roomId}/players/${localPlayerId}/score`]: newScore });
       
       const completedCount = Math.floor(newScore / 10);
@@ -224,6 +229,7 @@ export default function Game() {
       // Zoom out to reveal
       setRevealedSection(currentSectionIndex);
       setMpView('zoomout');
+      sfx.reveal();
 
       const updates: Record<string, unknown> = {};
       const newScore = (room.players[localPlayerId]?.score || 0) + 1;
@@ -268,38 +274,75 @@ export default function Game() {
     update(ref(db), { [`rooms/${roomId}/players/${localPlayerId}/grid`]: grid });
   };
 
-  if (!room) return <div className="flex-1 flex items-center justify-center font-bold text-slate-500">Cargando partida...</div>;
+  // ---- Presentation state: countdown, celebrations and timer sounds ----
+  const [countdownDone, setCountdownDone] = useState<string | null>(null);
+  const [frenzyBonus, setFrenzyBonus] = useState(0);
+  const iFinished = room?.players?.[localPlayerId]?.finishedTime != null;
+
+  // Ticking clock during the last 10 seconds.
+  useEffect(() => {
+    if (sdTimeLeft !== null && sdTimeLeft > 0 && sdTimeLeft <= 10 && !iFinished) sfx.tick();
+  }, [sdTimeLeft, iFinished]);
+
+  // Alarm when sudden death kicks in.
+  const hadSuddenDeath = useRef(false);
+  useEffect(() => {
+    const active = !!room?.suddenDeathEndTime;
+    if (active && !hadSuddenDeath.current && !iFinished) sfx.error();
+    hadSuddenDeath.current = active;
+  }, [room?.suddenDeathEndTime, iFinished]);
+
+  // Fanfare when the local player finishes a classic round.
+  const wasFinished = useRef(iFinished);
+  useEffect(() => {
+    if (iFinished && !wasFinished.current) sfx.fanfare();
+    wasFinished.current = iFinished;
+  }, [iFinished]);
+
+  const masterpieceDone = !!collage && Object.keys(room?.collageProgress?.completedSections || {}).length >= collage.sections.length;
+  useEffect(() => {
+    if (masterpieceDone) sfx.fanfare();
+  }, [masterpieceDone]);
+
+  if (!room) return <Loading text="Cargando partida..." />;
 
   const myPlayer = room.players[localPlayerId];
   const amIFinished = myPlayer?.finishedTime != null;
 
+  const sortedPlayers = Object.values(room.players).sort((a, b) => b.score - a.score);
+
   // ============ MASTERPIECE MATRIX RENDERER ============
-  const renderMasterpieceMatrix = (pixelSize: number = 8, showScoreboard: boolean = false) => {
+  const renderMasterpieceMatrix = (pixelSize: number = 8, showScoreboard: boolean = false, dark = false) => {
     if (!collage) return null;
     const completedSections = room.collageProgress?.completedSections || {};
     const mySection = room.collageProgress?.activeAssignments?.[localPlayerId];
+    const done = Object.keys(completedSections).length;
 
     return (
       <div className="flex flex-col items-center gap-6 w-full">
-        <h3 className="text-xl font-black text-slate-700">{collage.name}</h3>
-        <div 
-          className="relative bg-slate-800 p-1 rounded-xl shadow-2xl overflow-hidden mx-auto"
+        <div
+          className="relative p-2 rounded-2xl mx-auto bg-amber-900"
           style={{
             display: 'grid',
-            gridTemplateColumns: `repeat(${collage.modulesX}, 1fr)`,
+            gridTemplateColumns: `repeat(${collage.modulesX}, auto)`,
             gap: '2px',
-            maxWidth: `${collage.modulesX * collage.moduleSize * pixelSize + collage.modulesX * 2 + 2}px`
+            boxShadow: '0 0 0 6px #fbbf24, 0 0 0 10px #92400e, 0 20px 40px rgba(0,0,0,0.4)',
           }}
         >
           {collage.sections.map((section, sIdx) => {
             const isCompleted = completedSections[sIdx] !== undefined;
             const isMyTarget = mySection === sIdx;
             const justRevealed = revealedSection === sIdx;
+            const shown = isCompleted || justRevealed;
 
             return (
-              <div 
+              <div
                 key={sIdx}
-                className={`relative transition-all duration-700 ${justRevealed ? 'ring-4 ring-yellow-400 scale-105 z-10' : ''} ${isMyTarget && mpView === 'zoomin' ? 'ring-4 ring-indigo-400 animate-pulse' : ''}`}
+                className={clsx(
+                  'relative transition-all duration-700',
+                  justRevealed && 'ring-4 ring-amber-300 scale-110 z-10 animate-pop-in',
+                  isMyTarget && mpView === 'zoomin' && 'ring-4 ring-white animate-pulse z-10'
+                )}
                 style={{
                   display: 'grid',
                   gridTemplateColumns: `repeat(${collage.moduleSize}, ${pixelSize}px)`,
@@ -307,45 +350,40 @@ export default function Game() {
                 }}
               >
                 {section.solution.flat().map((color, pIdx) => (
-                  <div 
+                  <div
                     key={pIdx}
-                    className="transition-all duration-500"
-                    style={{ 
-                      backgroundColor: isCompleted || justRevealed ? (color || '#1e293b') : '#374151',
-                      filter: isCompleted || justRevealed ? 'none' : 'blur(1px) brightness(0.4)',
-                      width: pixelSize,
-                      height: pixelSize,
-                    }}
+                    className="transition-colors duration-500"
+                    style={{ backgroundColor: shown ? (color || '#fffdf6') : (isMyTarget ? '#7c3aed' : '#4b5563') }}
                   />
                 ))}
-                {!isCompleted && !justRevealed && (
+                {!shown && (
                   <div className="absolute inset-0 flex items-center justify-center">
-                    <span className="text-white/30 text-xs font-bold">?</span>
+                    <span className="text-white/40 font-display font-bold" style={{ fontSize: pixelSize * 3 }}>{isMyTarget ? '★' : '?'}</span>
                   </div>
                 )}
               </div>
             );
           })}
         </div>
+        <div className={clsx('w-full max-w-xs h-4 rounded-full overflow-hidden', dark ? 'bg-white/20' : 'bg-white/40')}>
+          <div className="h-full bg-gradient-to-r from-amber-300 to-emerald-400 transition-all duration-700" style={{ width: `${(done / collage.sections.length) * 100}%` }} />
+        </div>
+        <div className="text-white font-display font-semibold -mt-3">{done} / {collage.sections.length} secciones</div>
 
         {/* Scoreboard */}
         {showScoreboard && (
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-4">
+          <div className="w-full max-w-md card p-4">
             <h4 className="text-lg font-bold text-slate-700 mb-3 flex items-center gap-2">
-              <Trophy size={20} className="text-yellow-500" /> Marcador
+              <Trophy size={20} className="text-amber-500" /> Marcador
             </h4>
             <div className="space-y-2">
-              {Object.values(room.players)
-                .sort((a, b) => b.score - a.score)
-                .map(p => (
-                  <div key={p.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-xl">
-                    <span className="font-bold text-slate-800">{p.name}</span>
-                    <span className="text-emerald-600 font-black">{p.score} puzles</span>
-                  </div>
-                ))}
-            </div>
-            <div className="mt-3 text-center text-sm text-slate-500 font-bold">
-              {Object.keys(completedSections).length} / {collage.sections.length} secciones completadas
+              {sortedPlayers.map(p => (
+                <div key={p.id} className="flex items-center gap-3 p-2 bg-violet-50 rounded-2xl">
+                  <Avatar id={p.id} name={p.name} size={32} />
+                  <span className="font-extrabold text-slate-800 flex-1 truncate">{p.name}</span>
+                  <span className="chip bg-emerald-100 text-emerald-700">{p.score} {p.score === 1 ? 'puzle' : 'puzles'}</span>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -353,60 +391,53 @@ export default function Game() {
     );
   };
 
+  const modeLabel = collage ? collage.name : room.gameMode === 'frenzy' ? 'Frenesí' : 'Ronda en curso';
+
   // ============ HOST SPECTATOR ============
   if (isSpectatingHost) {
     return (
-      <div className="flex-1 flex flex-col items-center p-6 bg-slate-50 min-h-screen pt-12">
-        <h2 className="text-4xl font-black mb-8 text-indigo-600">
-          {collage ? collage.name : room.gameMode === 'frenzy' ? 'Frenesí' : 'Ronda en Curso'}
-        </h2>
-        
+      <div className="flex-1 flex flex-col items-center px-4 pb-10 pt-16">
+        <h2 className="title-outline text-4xl sm:text-5xl mb-6 text-center">{modeLabel}</h2>
+
         {sdTimeLeft !== null && (
-          <div className="text-6xl font-black text-red-500 mb-8 animate-pulse flex items-center gap-4">
-            <AlertTriangle size={64} />
-            <span>{sdTimeLeft}s</span>
+          <div className={clsx('btn btn-danger text-5xl px-8 py-4 mb-8 pointer-events-none', sdTimeLeft <= 10 && 'animate-pulse')}>
+            {room.gameMode === 'frenzy' ? <Zap size={44} /> : <AlertTriangle size={44} />}
+            <span className="font-display">{sdTimeLeft}s</span>
           </div>
         )}
 
         {collage ? (
-          renderMasterpieceMatrix(12, true)
-        ) : room.gameMode === 'frenzy' ? (
-          <div className="w-full max-w-2xl bg-white p-6 rounded-3xl shadow-xl border-2 border-slate-100">
-            <h3 className="text-xl font-bold mb-4 text-slate-800">Frenesí - Marcador en Vivo</h3>
-            <div className="space-y-3">
-              {Object.values(room.players)
-                .filter(p => !p.isHost)
-                .sort((a, b) => b.score - a.score)
-                .map(p => (
-                <div key={p.id} className="flex justify-between items-center p-4 bg-slate-50 rounded-xl border border-slate-200">
-                  <span className="font-bold text-xl text-slate-800">{p.name}</span>
-                  <span className="text-orange-500 font-black text-2xl">{p.score} pts</span>
-                </div>
-              ))}
-            </div>
-          </div>
+          <>
+            {masterpieceDone && <Confetti />}
+            {renderMasterpieceMatrix(12, true)}
+          </>
         ) : (
-          <div className="w-full max-w-2xl bg-white p-6 rounded-3xl shadow-xl border-2 border-slate-100">
-            <h3 className="text-xl font-bold mb-4 text-slate-800">Estado en Vivo</h3>
+          <div className="w-full max-w-2xl card p-6">
+            <h3 className="text-xl font-bold mb-4 text-slate-800">{room.gameMode === 'frenzy' ? 'Marcador en vivo' : 'Estado en vivo'}</h3>
             <div className="space-y-3">
               {Object.values(room.players)
                 .filter(p => !p.isHost)
-                .sort((a, b) => (a.roundPosition || 999) - (b.roundPosition || 999))
-                .map(p => (
-                <div key={p.id} className="flex justify-between items-center p-4 bg-slate-50 rounded-xl border border-slate-200">
-                  <span className="font-bold text-xl text-slate-800">{p.name}</span>
-                  {p.finishedTime ? (
-                    <span className="text-green-500 font-black flex items-center gap-2"><CheckCircle /> ¡Terminó! (#{p.roundPosition})</span>
-                  ) : (
-                    <span className="text-slate-400 font-bold flex items-center gap-2"><PenTool size={18} /> Resolviendo...</span>
-                  )}
-                </div>
-              ))}
+                .sort(room.gameMode === 'frenzy'
+                  ? (a, b) => b.score - a.score
+                  : (a, b) => (a.roundPosition || 999) - (b.roundPosition || 999))
+                .map((p, i) => (
+                  <div key={p.id} className="flex items-center gap-3 p-3 bg-violet-50 rounded-2xl animate-slide-in-right" style={{ animationDelay: `${i * 60}ms` }}>
+                    <Avatar id={p.id} name={p.name} />
+                    <span className="font-extrabold text-xl text-slate-800 flex-1 truncate">{p.name}</span>
+                    {room.gameMode === 'frenzy' ? (
+                      <span key={p.score} className="font-display font-bold text-2xl text-amber-500 animate-pop">{p.score} pts</span>
+                    ) : p.finishedTime ? (
+                      <span className="chip bg-emerald-100 text-emerald-700 animate-pop-in"><CheckCircle size={16} /> ¡Terminó! #{p.roundPosition}</span>
+                    ) : (
+                      <span className="chip bg-slate-100 text-slate-400"><PenTool size={14} className="animate-wiggle" /> Resolviendo...</span>
+                    )}
+                  </div>
+                ))}
             </div>
           </div>
         )}
-        
-        <button onClick={handleEndRound} className="mt-8 text-red-500 font-bold underline hover:text-red-700">Forzar fin de ronda</button>
+
+        <button onClick={handleEndRound} className="mt-8 btn btn-light text-rose-500 text-sm">Forzar fin de ronda</button>
       </div>
     );
   }
@@ -416,22 +447,22 @@ export default function Game() {
     // No more sections available — player is done, waiting
     const myAssignment = room.collageProgress?.activeAssignments?.[localPlayerId];
     const noMoreSections = myAssignment === undefined || myAssignment === null;
-    const allDone = Object.keys(room.collageProgress?.completedSections || {}).length >= collage.sections.length;
 
-    if (allDone) {
+    if (masterpieceDone) {
       return (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 bg-slate-50 min-h-screen gap-8">
-          <h2 className="text-4xl font-black text-emerald-600">¡Obra Completada!</h2>
+        <div className="flex-1 flex flex-col items-center justify-center px-4 py-10 gap-6">
+          <Confetti />
+          <h2 className="title-outline text-4xl sm:text-5xl text-center animate-pop-in">¡Obra completada!</h2>
           {renderMasterpieceMatrix(10, true)}
-          <p className="text-slate-500 font-bold animate-pulse">Esperando resultados...</p>
+          <p className="text-white/80 font-display font-semibold animate-pulse">Esperando resultados...</p>
         </div>
       );
     }
 
-    if (noMoreSections) {
+    if (noMoreSections && mpView !== 'zoomout') {
       return (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 bg-slate-50 min-h-screen gap-8">
-          <h2 className="text-2xl font-black text-slate-700">Esperando secciones disponibles...</h2>
+        <div className="flex-1 flex flex-col items-center justify-center px-4 py-10 gap-6">
+          <h2 className="title-outline text-3xl text-center">¡Buen trabajo! Esperando a los demás...</h2>
           {renderMasterpieceMatrix(8, true)}
         </div>
       );
@@ -439,74 +470,122 @@ export default function Game() {
 
     if (mpView === 'matrix' || mpView === 'zoomin') {
       return (
-        <div className={`flex-1 flex flex-col items-center justify-center p-6 bg-slate-900 min-h-screen gap-6 transition-all duration-1000 ${mpView === 'zoomin' ? 'scale-110 opacity-0' : ''}`}>
-          <h2 className="text-2xl font-black text-white/80">Tu siguiente sección...</h2>
-          {renderMasterpieceMatrix(8, false)}
-          <div className="text-white/50 font-bold text-sm animate-pulse">Preparando tu puzle...</div>
+        <div className={clsx(
+          'flex-1 flex flex-col items-center justify-center px-4 py-10 gap-6 bg-slate-950/60 transition-all duration-1000',
+          mpView === 'zoomin' && 'scale-150 opacity-0'
+        )}>
+          <h2 className="title-outline text-3xl">{collage.name}</h2>
+          {renderMasterpieceMatrix(8, false, true)}
+          <div className="text-white/70 font-display font-semibold animate-pulse">Tu siguiente sección es la ★</div>
         </div>
       );
     }
 
     if (mpView === 'zoomout') {
       return (
-        <div className="flex-1 flex flex-col items-center justify-center p-6 bg-slate-900 min-h-screen gap-6 animate-in fade-in zoom-in-95 duration-700">
-          <h2 className="text-2xl font-black text-yellow-400">¡Sección Revelada!</h2>
-          {renderMasterpieceMatrix(8, true)}
+        <div className="flex-1 flex flex-col items-center justify-center px-4 py-10 gap-6 bg-slate-950/60 animate-zoom-in">
+          <h2 className="title-outline text-4xl text-amber-300">¡Sección revelada!</h2>
+          {renderMasterpieceMatrix(8, true, true)}
         </div>
       );
     }
 
     // mpView === 'playing'
-    if (!puzzle) return <div className="flex-1 flex items-center justify-center font-bold text-slate-500">Cargando puzle...</div>;
+    if (!puzzle) return <Loading text="Cargando puzle..." />;
 
     return (
-      <div className="flex-1 flex flex-col items-center pb-8 pt-4 animate-in fade-in zoom-in-95 duration-500">
+      <div className="flex-1 flex flex-col items-center pb-8 pt-16 px-2 animate-zoom-in">
         <div className="mb-4 text-center">
-          <span className="text-sm font-bold text-indigo-500 bg-indigo-50 px-4 py-2 rounded-full border border-indigo-200">
-            🎨 {collage.name} — Tu puzle #{(room.players[localPlayerId]?.score || 0) + 1}
+          <span className="chip bg-white text-violet-600 text-base shadow-lg">
+            🎨 {collage.name} · Tu puzle #{(room.players[localPlayerId]?.score || 0) + 1}
           </span>
         </div>
-        <PicrossBoard 
+        <PicrossBoard
           key={puzzle.id}
-          puzzle={puzzle} 
+          puzzle={puzzle}
           saveKey={`${roomId}_mp_${puzzle.id}`}
-          onComplete={handleComplete} 
-          onChange={handleGridChange} 
+          onComplete={handleComplete}
+          onChange={handleGridChange}
         />
       </div>
     );
   }
 
   // ============ PLAYER: CLASSIC / FRENZY ============
-  if (!puzzle) return <div className="flex-1 flex items-center justify-center font-bold text-slate-500">Cargando partida...</div>;
+  if (!puzzle) return <Loading text="Cargando partida..." />;
+
+  const isFrenzy = room.gameMode === 'frenzy';
+  // Frenzy counts down once at the start; classic once per puzzle.
+  const countdownId = isFrenzy ? 'frenzy' : puzzle.id;
+  const showCountdown = !amIFinished && countdownDone !== countdownId && !(isFrenzy && frenzyBonus > 0);
 
   return (
-    <div className="flex-1 flex flex-col items-center pb-8 pt-4">
-      {sdTimeLeft !== null && !amIFinished && (
-        <div className="w-full max-w-sm bg-red-500 text-white p-3 rounded-xl mb-4 text-center font-black text-xl shadow-lg flex items-center justify-center animate-bounce">
-          <Timer className="mr-2" /> ¡APÚRATE! {sdTimeLeft}s
+    <div className="flex-1 flex flex-col items-center pb-8 pt-16 px-2">
+      {showCountdown && <Countdown onDone={() => setCountdownDone(countdownId)} />}
+
+      {/* Status bar */}
+      <div className="flex flex-wrap items-center justify-center gap-2 mb-4">
+        <span className="chip bg-white text-violet-700 text-base shadow-lg">
+          {isFrenzy ? <Zap size={16} /> : <PenTool size={16} />} {isFrenzy ? `Frenesí · ${puzzle.width}x${puzzle.height}` : `Ronda ${room.currentRound}/${room.totalRounds}`}
+        </span>
+        {isFrenzy && (
+          <span key={frenzyBonus} className="chip bg-amber-300 text-amber-900 text-base shadow-lg animate-pop">
+            <Trophy size={16} /> {myPlayer?.score || 0} pts
+          </span>
+        )}
+        {sdTimeLeft !== null && !amIFinished && (
+          <span className={clsx('chip text-base shadow-lg', isFrenzy ? 'bg-white text-slate-700' : 'bg-rose-500 text-white', sdTimeLeft <= 10 && 'bg-rose-500 text-white animate-pulse')}>
+            <Timer size={16} /> {sdTimeLeft}s
+          </span>
+        )}
+      </div>
+
+      {sdTimeLeft !== null && !amIFinished && !isFrenzy && (
+        <div className="btn btn-danger text-xl mb-4 pointer-events-none animate-shake">
+          <AlertTriangle /> ¡Muerte súbita! ¡Apúrate!
+        </div>
+      )}
+
+      {isFrenzy && frenzyBonus > 0 && (
+        <div key={frenzyBonus} className="pointer-events-none fixed inset-x-0 top-1/3 z-30 flex justify-center">
+          <span className="title-outline text-7xl text-amber-300 animate-count-pop">+10</span>
         </div>
       )}
 
       {amIFinished ? (
-        <div className="flex-1 flex flex-col items-center justify-center p-4">
-          <div className="bg-green-50 border-2 border-green-200 text-green-700 p-8 rounded-3xl text-center shadow-xl max-w-md w-full">
-            <CheckCircle size={80} className="mx-auto mb-4 text-green-500" />
-            <h2 className="text-3xl font-black mb-2 text-green-700">¡Puzle Completado!</h2>
-            <p className="font-bold text-xl text-green-600">Llegaste en la posición #{myPlayer.roundPosition}</p>
-            <p className="mt-4 text-green-600/70 font-bold">Esperando a que los demás terminen...</p>
+        <div className="flex-1 flex flex-col items-center justify-center p-4 w-full">
+          <Confetti />
+          <div className="card p-8 text-center max-w-md w-full animate-pop-in">
+            <Medal
+              size={96}
+              className={clsx('mx-auto mb-2 animate-float', myPlayer.roundPosition === 1 ? 'text-amber-400' : myPlayer.roundPosition === 2 ? 'text-slate-400' : myPlayer.roundPosition === 3 ? 'text-orange-500' : 'text-violet-400')}
+            />
+            <h2 className="text-4xl font-bold mb-1 text-slate-800">¡Puzle completado!</h2>
+            <p className="font-display text-2xl text-violet-600">Llegaste en el lugar #{myPlayer.roundPosition}</p>
+            <div className="mt-6 space-y-2 text-left">
+              {Object.values(room.players)
+                .filter(p => p.id !== room.hostId || room.hostIsPlaying)
+                .sort((a, b) => (a.roundPosition || 999) - (b.roundPosition || 999))
+                .map(p => (
+                  <div key={p.id} className="flex items-center gap-3 bg-violet-50 rounded-2xl p-2">
+                    <Avatar id={p.id} name={p.name} size={32} />
+                    <span className="font-extrabold flex-1 truncate">{p.name}</span>
+                    {p.finishedTime
+                      ? <span className="chip bg-emerald-100 text-emerald-700">#{p.roundPosition}</span>
+                      : <span className="chip bg-slate-100 text-slate-400">Resolviendo...</span>}
+                  </div>
+                ))}
+            </div>
           </div>
         </div>
       ) : (
-        <>
-          <PicrossBoard 
-            key={puzzle.id}
-            puzzle={puzzle} 
-            saveKey={`${roomId}_${room.currentRound}_${puzzle.id}`}
-            onComplete={handleComplete} 
-            onChange={handleGridChange} 
-          />
-        </>
+        <PicrossBoard
+          key={puzzle.id}
+          puzzle={puzzle}
+          saveKey={`${roomId}_${room.currentRound}_${puzzle.id}`}
+          onComplete={handleComplete}
+          onChange={handleGridChange}
+        />
       )}
     </div>
   );

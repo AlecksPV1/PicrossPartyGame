@@ -6,7 +6,9 @@ import { COLLAGES } from '../lib/collages';
 import { ref, update } from 'firebase/database';
 import { db } from '../lib/firebase';
 import clsx from 'clsx';
-import { Timer } from 'lucide-react';
+import { Timer, Star, Palette } from 'lucide-react';
+import { Avatar, Loading } from '../components/ui';
+import { sfx } from '../lib/sound';
 
 export default function Voting() {
   const { roomId } = useParams();
@@ -61,8 +63,14 @@ export default function Voting() {
     }
   }, [isHost, room?.state, timeLeft]);
 
+  // Ticking clock for the last seconds of the vote.
+  useEffect(() => {
+    if (isHost && timeLeft > 0 && timeLeft <= 5) sfx.tick();
+  }, [isHost, timeLeft]);
+
   const handleVote = async (puzzleId: string) => {
     if (!roomId || !room || (room.hostIsPlaying === false && isHost)) return;
+    sfx.vote();
     const roomRef = ref(db, `rooms/${roomId}/players/${localPlayerId}`);
     await update(roomRef, { vote: puzzleId });
   };
@@ -131,57 +139,104 @@ export default function Voting() {
     await update(roomRef, updates);
   };
 
-  if (!room) return <div className="flex-1 flex items-center justify-center font-bold text-slate-500">Cargando...</div>;
+  if (!room) return <Loading />;
 
   const playerVote = room.players[localPlayerId]?.vote;
 
   return (
-    <div className="flex-1 flex flex-col items-center p-6 bg-slate-50 min-h-screen pt-12">
-      <h2 className="text-4xl font-black text-center mb-2 text-indigo-600">¡Vota por el próximo puzle!</h2>
-      <p className="text-slate-500 mb-8 font-bold text-center text-xl">Ronda <span className="text-indigo-500">{room.currentRound}</span> de {room.totalRounds}</p>
-      
+    <div className="flex-1 flex flex-col items-center px-4 pb-12 pt-16">
+      <span className="chip bg-white/20 text-white mb-3">Ronda {room.currentRound} de {room.totalRounds}</span>
+      <h2 className="title-outline text-4xl sm:text-5xl text-center mb-6">¡Vota el próximo puzle!</h2>
+
       {isHost && (
-        <div className="flex items-center justify-center gap-2 mb-8 bg-white px-6 py-3 rounded-full shadow-md text-red-500 font-black text-2xl animate-pulse">
+        <div className={clsx('flex items-center justify-center gap-2 mb-8 btn btn-light text-2xl pointer-events-none', timeLeft <= 5 && 'text-rose-500 animate-pulse')}>
           <Timer />
-          <span>{timeLeft}s</span>
+          <span className="font-display">{timeLeft}s</span>
         </div>
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 w-full max-w-4xl">
-        {(room.puzzleOptions || []).map(key => {
+        {(room.puzzleOptions || []).map((key, i) => {
           const normal = PREDEFINED_LEVELS.find(l => l.id === key);
           const collage = COLLAGES.find(c => c.id === key);
           const level = normal || collage;
           if (!level) return null;
-          
-          let voteCount = 0;
-          Object.values(room.players).forEach(p => {
-            if (p.vote === key) voteCount++;
-          });
+
+          const voters = Object.values(room.players).filter(p => p.vote === key);
+          const selected = playerVote === key;
+          const size = normal ? normal.width : 0;
+          const stars = size <= 5 ? 1 : size <= 10 ? 2 : 3;
+          const colors = normal
+            ? [...new Set(normal.solution.flat().filter((c): c is string => !!c))]
+            : [];
 
           return (
-            <button 
+            <button
               key={key}
               onClick={() => handleVote(key)}
               disabled={isHost && !room.hostIsPlaying}
               className={clsx(
-                "bg-white border-4 rounded-3xl p-6 flex flex-col items-center transition transform shadow-sm hover:scale-105",
-                playerVote === key ? "border-indigo-500 ring-4 ring-indigo-200" : "border-transparent hover:border-indigo-200"
+                'card p-5 flex flex-col items-center text-center transition-all duration-200 animate-pop-in',
+                selected ? 'ring-8 ring-amber-300 -translate-y-2 scale-[1.03]' : 'hover:-translate-y-1'
               )}
+              style={{ animationDelay: `${i * 120}ms` }}
             >
-              <div className="text-xl font-black text-slate-700 mb-4">{level.name}</div>
-              
-              <div className="mt-4 bg-indigo-50 text-indigo-700 px-4 py-2 rounded-full font-black text-lg">
-                {voteCount} Votos
+              {/* Mystery preview: shows the size, not the drawing */}
+              <div className="relative mb-4">
+                {normal ? (
+                  <div
+                    className="grid gap-[2px] p-2 bg-violet-100 rounded-xl"
+                    style={{ gridTemplateColumns: `repeat(${size}, ${Math.floor(90 / size)}px)` }}
+                  >
+                    {Array.from({ length: size * size }).map((_, idx) => (
+                      <span key={idx} className="bg-white rounded-[2px]" style={{ height: Math.floor(90 / size) }} />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="w-[106px] h-[106px] rounded-xl bg-gradient-to-br from-emerald-300 to-sky-400 flex items-center justify-center">
+                    <Palette size={48} className="text-white" />
+                  </div>
+                )}
+                <span className="absolute inset-0 flex items-center justify-center title-outline text-5xl">?</span>
+              </div>
+
+              <div className="text-xl font-display font-bold text-slate-800">{level.name}</div>
+              <div className="flex items-center gap-2 mt-2">
+                {normal ? (
+                  <>
+                    <span className="chip bg-violet-100 text-violet-700">{size}x{size}</span>
+                    <span className="flex text-amber-400">
+                      {Array.from({ length: 3 }).map((_, s) => (
+                        <Star key={s} size={16} fill={s < stars ? 'currentColor' : 'none'} />
+                      ))}
+                    </span>
+                  </>
+                ) : (
+                  <span className="chip bg-emerald-100 text-emerald-700">Cooperativo</span>
+                )}
+              </div>
+              {colors.length > 0 && (
+                <div className="flex gap-1 mt-3">
+                  {colors.map(c => <span key={c} className="w-4 h-4 rounded-full border-2 border-white shadow" style={{ backgroundColor: c }} />)}
+                </div>
+              )}
+
+              <div className="mt-4 min-h-[36px] flex flex-wrap justify-center gap-1">
+                {voters.map(p => (
+                  <span key={p.id} className="animate-pop-in" title={p.name}><Avatar id={p.id} name={p.name} size={32} /></span>
+                ))}
+              </div>
+              <div className={clsx('mt-2 chip', selected ? 'bg-amber-300 text-amber-900' : 'bg-slate-100 text-slate-500')}>
+                {voters.length} {voters.length === 1 ? 'voto' : 'votos'}
               </div>
             </button>
           );
         })}
       </div>
-      
+
       {!isHost && (
-        <div className="mt-12 text-center p-4 text-slate-400 font-bold animate-pulse">
-          Esperando a que el Host termine la votación...
+        <div className="mt-10 card-tint px-6 py-3 font-display font-semibold animate-pulse">
+          {playerVote ? '¡Voto registrado! Esperando a los demás...' : 'Toca un puzle para votar'}
         </div>
       )}
     </div>
