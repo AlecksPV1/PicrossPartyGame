@@ -42,7 +42,8 @@ export default function Home() {
   };
 
   const handleCreateRoom = async () => {
-    if (!name) {
+    // A screen-only host (TV) never appears as a player, so no nickname is needed.
+    if (!name && hostIsPlaying) {
       showError('Por favor, ingresa tu apodo primero');
       return;
     }
@@ -50,7 +51,7 @@ export default function Home() {
     setError(null);
     sfx.join();
     try {
-      rememberName();
+      if (name) rememberName();
       const playerId = getLocalPlayerId();
       const newRoomId = createRoomId();
       await createRoom(newRoomId, playerId, name, hostIsPlaying, rounds);

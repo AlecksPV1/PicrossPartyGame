@@ -35,7 +35,10 @@ export default function Results() {
 
   const isHost = room?.hostId === localPlayerId;
 
-  const isFinalRound = !!room && room.currentRound >= room.totalRounds;
+  // Frenzy and Masterpiece are a single round: their results are always final.
+  const isFinalRound = !!room && (
+    room.gameMode === 'frenzy' || room.gameMode === 'masterpiece' || room.currentRound >= room.totalRounds
+  );
   useEffect(() => {
     if (isFinalRound) sfx.fanfare();
   }, [isFinalRound]);
@@ -43,7 +46,7 @@ export default function Results() {
   const handleNextRound = async () => {
     if (isHost && roomId && room) {
       // Check if it's over
-      if (room.currentRound >= room.totalRounds) {
+      if (isFinalRound) {
         // We're already on the final screen, this button shouldn't appear or should reset
         navigate('/');
       } else {
@@ -61,7 +64,7 @@ export default function Results() {
 
   if (!room) return <Loading text="Cargando resultados..." />;
 
-  const isFinal = room.currentRound >= room.totalRounds;
+  const isFinal = isFinalRound;
   const players = Object.values(room.players)
     .filter(p => !p.isHost || room.hostIsPlaying)
     .sort((a, b) => b.score - a.score);
