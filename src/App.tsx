@@ -36,7 +36,7 @@ function AnimatedRoutes() {
 function App() {
   return (
     <Router>
-      <div className="min-h-[100dvh] flex flex-col">
+      <div className="flex-1 flex flex-col">
         <SoundToggle />
         <AnimatedRoutes />
       </div>

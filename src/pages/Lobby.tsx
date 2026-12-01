@@ -67,9 +67,8 @@ export default function Lobby() {
 
   const isHost = room.hostId === localPlayerId;
   const players = Object.values(room.players || {});
-  const numPlayers = players.length;
-  // If host is not playing, they don't count towards the required player limit
-  const playingCount = room.hostIsPlaying ? numPlayers : numPlayers - (isHost ? 1 : 0);
+  // A screen-only host is never in the player list, so only playing hosts count.
+  const playingCount = players.filter(p => !p.isHost || room.hostIsPlaying).length;
   const currentMode = room.gameMode || 'classic';
   const modeInfo = MODES.find(m => m.id === currentMode)!;
 
@@ -92,8 +91,8 @@ export default function Lobby() {
   };
 
   return (
-    <div className="flex-1 flex flex-col pt-4 pb-12 px-4 max-w-5xl mx-auto w-full">
-      <div className="flex items-center justify-between mb-6 pr-28">
+    <div className="flex-1 flex flex-col pt-4 pb-8 short:pb-2 short:pt-2 px-4 max-w-5xl mx-auto w-full">
+      <div className="flex items-center justify-between mb-4 pr-28">
         <button onClick={() => navigate('/')} className="btn-icon" aria-label="Volver">
           <ArrowLeft size={24} />
         </button>
@@ -104,13 +103,14 @@ export default function Lobby() {
         <div className="w-12" />
       </div>
 
-      <div className="flex-1 flex flex-col md:flex-row gap-6">
+      <div className="flex-1 flex flex-col md:flex-row gap-6 md:landscape:gap-4">
         <div className="md:w-1/3 flex flex-col items-center p-6 card animate-zoom-in">
           <h3 className="text-xl font-bold text-violet-700 mb-4">¡Invita a tus amigos!</h3>
           <div className="bg-white p-3 rounded-2xl mb-4 border-4 border-violet-100">
             <QRCodeSVG
               value={`${window.location.origin}/?join=${roomId}`}
               size={180}
+              style={{ width: '11rem', height: '11rem' }}
               level="H"
               fgColor="#4c1d95"
             />
@@ -122,7 +122,7 @@ export default function Lobby() {
           </p>
         </div>
 
-        <div className="md:flex-1 flex flex-col gap-6">
+        <div className="md:flex-1 flex flex-col gap-6 md:landscape:gap-4">
           <div className="card p-5">
             <div className="flex items-center gap-2 mb-4">
               <Users className="text-violet-500" />
@@ -130,7 +130,7 @@ export default function Lobby() {
               <span className="chip bg-violet-100 text-violet-700 ml-auto">{playingCount}</span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[300px] overflow-y-auto">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-[18rem] md:landscape:max-h-[12rem] overflow-y-auto">
               {players.length === 0 && <div className="text-slate-400 font-bold text-center py-8 col-span-full">Esperando jugadores...</div>}
               {players.map((p, i) => (
                 <div
@@ -168,7 +168,7 @@ export default function Lobby() {
                       </span>
                       <span>
                         <span className="block font-display font-bold text-lg leading-tight">{mode.name}</span>
-                        <span className="block text-xs font-bold opacity-80 mt-0.5">{mode.desc}</span>
+                        <span className="block text-xs font-bold opacity-80 mt-0.5 short:hidden">{mode.desc}</span>
                       </span>
                     </button>
                   );

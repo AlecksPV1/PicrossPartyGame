@@ -6,6 +6,10 @@ export default {
   ],
   theme: {
     extend: {
+      screens: {
+        // Wide but short screens, like a TV browser at 960x540.
+        short: { raw: '(orientation: landscape) and (min-width: 768px) and (max-height: 620px)' },
+      },
       fontFamily: {
         display: ['Fredoka', 'Nunito', 'system-ui', 'sans-serif'],
         sans: ['Nunito', 'system-ui', 'sans-serif'],

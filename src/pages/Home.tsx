@@ -86,13 +86,14 @@ export default function Home() {
   };
 
   return (
-    <div className="flex-1 flex flex-col items-center justify-center px-4 py-10">
-      <div className="mb-8">
+    <div className="flex-1 flex flex-col md:landscape:flex-row md:landscape:gap-16 items-center justify-center px-4 py-10 md:landscape:py-6">
+      <div className="mb-8 md:landscape:mb-0">
         <Logo />
         <p className="text-center text-white/90 font-display font-semibold text-lg mt-3">¡Pinta, piensa y gana con tus amigos!</p>
       </div>
 
-      <div className="w-full max-w-md card p-6 sm:p-8 animate-pop-in" style={{ animationDelay: '150ms' }}>
+      <div className="w-full max-w-md flex flex-col items-center">
+      <div className="w-full card p-6 sm:p-8 md:landscape:p-6 animate-pop-in" style={{ animationDelay: '150ms' }}>
         {error && (
           <div key={errorKey} className="mb-5 p-3 bg-rose-100 border-2 border-rose-300 text-rose-600 rounded-2xl font-extrabold text-sm text-center animate-shake">
             {error}
@@ -166,13 +167,14 @@ export default function Home() {
         </div>
       </div>
 
-      <div className="flex gap-3 mt-8 w-full max-w-md animate-fade-up" style={{ animationDelay: '300ms' }}>
+      <div className="flex gap-3 mt-8 md:landscape:mt-6 w-full animate-fade-up" style={{ animationDelay: '300ms' }}>
         <button onClick={() => { sfx.click(); navigate('/tutorial'); }} className="btn btn-warning flex-1">
           <GraduationCap size={20} /> Tutorial
         </button>
         <button onClick={() => { sfx.click(); navigate('/editor'); }} className="btn btn-dark flex-1">
           <Brush size={20} /> Creador
         </button>
+      </div>
       </div>
     </div>
   );

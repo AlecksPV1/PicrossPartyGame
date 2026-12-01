@@ -137,8 +137,89 @@ const monaLisa: Painter = (x, y) => {
   return (x + y) % 7 === 0 ? 'G' : y > 30 ? 'W' : 'G';
 };
 
+// ---------- El Grito (30x40) ----------
+const scream: Painter = (x, y) => {
+  // The figure: a skull-like head held between its hands, dark swaying body.
+  const head = ((x - 15) / 3.3) ** 2 + ((y - 24) / 4.3) ** 2 <= 1;
+  if (head) {
+    if (y === 23 && (x === 14 || x === 16)) return 'L'; // eyes
+    if ((y === 26 || y === 27) && x === 15) return 'L'; // screaming mouth
+    return 'T';
+  }
+  const hand = (y >= 22 && y <= 27) && (x === 11 || x === 19);
+  if (hand) return 'T';
+  const sway = Math.sin(y * 0.35) * 0.8;
+  if (y >= 28 && Math.abs(x - 15 - sway) < 2.5 + (y - 28) * 0.3) return 'L';
+  if (y >= 26 && y < 28 && (x === 12 || x === 18)) return 'L'; // arms
+
+  // The bridge: a railing that runs from the bottom right up to the left.
+  const rail = 17 + x * 0.45;
+  if (Math.abs(y - rail) < 0.8) return 'L';
+  if (y > rail) return 'W';
+
+  // Burning sky above a wavy horizon.
+  const horizon = 13 + Math.sin(x * 0.3) * 1.5;
+  if (y < horizon) {
+    const band = (y + Math.sin(x * 0.35) * 2 + 20) % 6;
+    return band < 2 ? 'R' : band < 4 ? 'O' : 'Y';
+  }
+  // Hills on the left, the swirling fjord on the right.
+  if (x < 11 + Math.sin(y * 0.6) * 1.5) return 'D';
+  return Math.sin(x * 0.5 + y * 0.9) > 0 ? 'B' : 'C';
+};
+
+// ---------- La joven de la perla (30x40) ----------
+const pearlGirl: Painter = (x, y) => {
+  // Yellow cloth hanging from the back of the turban.
+  if (y >= 9 && y <= 24 && x >= 20 && x <= 23 - Math.max(0, y - 18) * 0.5) return 'Y';
+  // Blue turban wrapped around the top of the head.
+  if (((x - 14) / 8) ** 2 + ((y - 10) / 5) ** 2 <= 1 && y <= 13) return 'B';
+  // Face.
+  if (((x - 12) / 5) ** 2 + ((y - 19) / 6.5) ** 2 <= 1) {
+    if (y === 17 && (x === 10 || x === 14)) return 'L'; // eyes
+    if (y === 22 && x >= 11 && x <= 13) return 'R'; // lips
+    return 'T';
+  }
+  // The pearl: an empty (white) dot under the ear.
+  if (dist(x, y, 17, 23) < 1.2) return '.';
+  // White collar and brown jacket.
+  if (y >= 26) {
+    const half = 7 + (y - 26) * 0.6;
+    if (Math.abs(x - 14) < half) {
+      if (y <= 27 && x >= 8 && x <= 15) return '.';
+      return 'W';
+    }
+  }
+  return 'L';
+};
+
+// ---------- Los Girasoles (30x40) ----------
+const sunflowers: Painter = (x, y) => {
+  const flowers = [[8, 7], [16, 5], [23, 9], [5, 15], [13, 13], [21, 17], [10, 21]];
+  for (const [fx, fy] of flowers) {
+    const d = dist(x, y, fx, fy);
+    if (d < 1.6) return 'W'; // seeds
+    if (d < 3.4) return 'Y'; // petals
+  }
+  // Vase with a blue stripe, standing on an orange table.
+  const vaseHalf = y >= 24 && y <= 35 ? 4 + Math.sin((y - 24) * 0.28) * 2 : -1;
+  if (Math.abs(x - 15) < vaseHalf) return y === 29 ? 'B' : 'O';
+  if (y >= 34) return 'R';
+  // Stems from the flowers down into the vase.
+  for (const [fx, fy] of flowers) {
+    if (y > fy + 3 && y < 25) {
+      const sx = fx + (15 - fx) * ((y - fy) / (25 - fy));
+      if (Math.abs(x - sx) < 0.6) return 'D';
+    }
+  }
+  return 'C';
+};
+
 export const COLLAGES: CollagePuzzle[] = [
   paint('starry_night', 'La Noche Estrellada', 4, 3, starryNight),
   paint('great_wave', 'La Gran Ola', 4, 3, greatWave),
   paint('mona_lisa', 'La Mona Lisa', 3, 4, monaLisa),
+  paint('the_scream', 'El Grito', 3, 4, scream),
+  paint('pearl_girl', 'La joven de la perla', 3, 4, pearlGirl),
+  paint('sunflowers', 'Los Girasoles', 3, 4, sunflowers),
 ];

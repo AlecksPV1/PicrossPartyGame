@@ -88,20 +88,23 @@ export default function Results() {
   const podiumPlaces = [2, 1, 3];
 
   return (
-    <div className="flex-1 flex flex-col items-center px-4 pb-12 pt-16">
+    <div className="flex-1 flex flex-col items-center px-4 pb-12 pt-16 md:landscape:pt-4 md:landscape:pb-4">
       {isFinal && <Confetti count={140} />}
       <h2 className="title-outline text-4xl sm:text-5xl text-center mb-2 animate-pop-in">
         {isFinal ? '¡Resultados finales!' : 'Resultados de la ronda'}
       </h2>
-      <p className="text-white/85 mb-8 font-display font-semibold text-lg">
+      <p className="text-white/85 mb-8 md:landscape:mb-4 font-display font-semibold text-lg">
         {isFinal ? '¡La fiesta ha terminado!' : `Ronda ${room.currentRound} de ${room.totalRounds} completada`}
       </p>
 
+      {/* Side by side on wide screens (TVs) so everything fits without scrolling. */}
+      <div className="w-full flex flex-col items-center md:landscape:flex-row md:landscape:items-center md:landscape:justify-center md:landscape:gap-12">
+      <div className="flex flex-col items-center w-full max-w-md">
       {collage && painting && (
-        <div className="mb-10 flex flex-col items-center animate-zoom-in">
+        <div className="mb-10 md:landscape:mb-6 flex flex-col items-center animate-zoom-in">
           <h3 className="text-xl font-bold mb-4 text-white">Obra maestra del equipo</h3>
           <div className="p-2 rounded-lg bg-amber-900" style={{ boxShadow: '0 0 0 6px #fbbf24, 0 0 0 10px #92400e, 0 20px 40px rgba(0,0,0,0.4)' }}>
-            <PixelArt grid={painting} pixel={Math.max(5, Math.min(12, Math.floor((window.innerWidth - 80) / painting[0].length)))} />
+            <PixelArt grid={painting} pixel={Math.max(4, Math.min(12, Math.floor((window.innerWidth - 80) / painting[0].length), Math.floor((window.innerHeight * (window.innerWidth > window.innerHeight ? 0.4 : 0.5)) / painting.length)))} />
           </div>
           <p className="mt-4 font-display font-bold text-amber-200 text-lg">{collage.name}</p>
         </div>
@@ -109,7 +112,7 @@ export default function Results() {
 
       {/* Podium */}
       {players.length > 0 && (
-        <div className="flex items-end justify-center gap-3 mb-8 w-full max-w-md">
+        <div className={clsx('flex items-end justify-center gap-3 mb-8 md:landscape:mb-0 w-full max-w-md', collage && 'md:landscape:hidden')}>
           {podium.map((p, i) => p && (
             <div key={p.id} className="flex-1 flex flex-col items-center animate-fade-up" style={{ animationDelay: `${[400, 900, 100][i]}ms` }}>
               {podiumPlaces[i] === 1 && <Crown size={44} className="text-amber-300 mb-1 animate-float" fill="currentColor" />}
@@ -124,12 +127,15 @@ export default function Results() {
         </div>
       )}
 
-      <div className="card w-full max-w-2xl overflow-hidden p-0">
-        <div className="divide-y-2 divide-violet-50">
+      </div>
+
+      <div className="flex flex-col items-center w-full max-w-2xl md:landscape:max-w-md">
+      <div className="card w-full overflow-hidden p-0">
+        <div className="divide-y-2 divide-violet-50 md:landscape:max-h-[50vh] md:landscape:overflow-y-auto">
           {players.map((p, index) => (
             <div
               key={p.id}
-              className={clsx('p-4 flex items-center gap-4 animate-slide-in-right', index === 0 && 'bg-amber-50')}
+              className={clsx('p-4 md:landscape:p-2.5 flex items-center gap-4 animate-slide-in-right', index === 0 && 'bg-amber-50')}
               style={{ animationDelay: `${index * 80}ms` }}
             >
               <span className={clsx('w-10 text-center font-display font-bold text-2xl', index === 0 ? 'text-amber-500' : 'text-slate-300')}>
@@ -146,7 +152,7 @@ export default function Results() {
       </div>
 
       {isHost ? (
-        <div className="mt-10">
+        <div className="mt-10 md:landscape:mt-6">
           {isFinal ? (
             <button
               onClick={async () => {
@@ -170,10 +176,12 @@ export default function Results() {
           )}
         </div>
       ) : (
-        <div className="mt-10 card-tint px-6 py-3 font-display font-semibold animate-pulse text-center">
+        <div className="mt-10 md:landscape:mt-6 card-tint px-6 py-3 font-display font-semibold animate-pulse text-center">
           {isFinal ? 'El host puede iniciar otra partida' : 'Esperando a que el host inicie la siguiente ronda...'}
         </div>
       )}
+      </div>
+      </div>
     </div>
   );
 }

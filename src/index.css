@@ -5,17 +5,40 @@
 @layer base {
   html {
     -webkit-tap-highlight-color: transparent;
+    /* Extra margin for TVs that crop the edges of the picture (overscan). */
+    --safe-x: 0px;
+    --safe-y: 0px;
+  }
+
+  /* Wide but short screens (TVs, laptops): shrink the whole rem-based UI so
+     menus fit without scrolling, which is awkward with a TV remote. */
+  @media (orientation: landscape) and (min-width: 768px) {
+    html {
+      font-size: clamp(10px, 2.1vh, 16px);
+      --safe-x: 2.5vw;
+      --safe-y: 2.5vh;
+    }
   }
 
   body {
     @apply font-sans antialiased text-slate-800;
+    min-height: 100vh;
     min-height: 100dvh;
+    padding: var(--safe-y) var(--safe-x);
+    display: flex;
+    flex-direction: column;
     background-color: #6d28d9;
     background-image:
       radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.14) 2px, transparent 0),
       linear-gradient(135deg, #7c3aed 0%, #c026d3 55%, #f43f5e 100%);
     background-size: 32px 32px, 100% 100%;
     background-attachment: fixed;
+  }
+
+  #root {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
   }
 
   h1, h2, h3, h4 {

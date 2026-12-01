@@ -1,15 +1,15 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { type RoomData, subscribeToRoom, getLocalPlayerId } from '../lib/room';
+import { type RoomData, subscribeToRoom, getLocalPlayerId, pickNextSection } from '../lib/room';
 import { PREDEFINED_LEVELS } from '../lib/levels';
 import { COLLAGES } from '../lib/collages';
 import { type PicrossPuzzle, generateRandomPuzzle } from '../lib/picross';
 import PicrossBoard from '../components/PicrossBoard';
-import { ref, update } from 'firebase/database';
+import { ref, update, runTransaction } from 'firebase/database';
 import { db } from '../lib/firebase';
-import { Timer, CheckCircle, PenTool, AlertTriangle, Trophy, Zap, Medal } from 'lucide-react';
+import { Timer, CheckCircle, PenTool, AlertTriangle, Trophy, Zap, Medal, Flag } from 'lucide-react';
 import clsx from 'clsx';
-import { Avatar, Confetti, Countdown, Loading } from '../components/ui';
+import { Avatar, Confetti, Countdown, Loading, useViewport } from '../components/ui';
 import { sfx } from '../lib/sound';
 
 type MasterpieceView = 'matrix' | 'zoomin' | 'playing' | 'zoomout';
@@ -20,9 +20,12 @@ export default function Game() {
   const [room, setRoom] = useState<RoomData | null>(null);
   const localPlayerId = getLocalPlayerId();
   
+  const viewport = useViewport();
   const [sdTimeLeft, setSdTimeLeft] = useState<number | null>(null);
   const [mpView, setMpView] = useState<MasterpieceView>('matrix');
   const [revealedSection, setRevealedSection] = useState<number | null>(null);
+  // Name of the player who finished a shared section before us.
+  const [beatenBy, setBeatenBy] = useState<string | null>(null);
 
   useEffect(() => {
     if (!roomId) return;
@@ -224,36 +227,29 @@ export default function Game() {
 
     if (collage) {
       const currentSectionIndex = room.collageProgress?.activeAssignments?.[localPlayerId];
-      if (currentSectionIndex === undefined) return;
+      if (currentSectionIndex === undefined || currentSectionIndex === null) return;
+
+      // Several players may race on the same section: only the first one to
+      // claim it gets the point.
+      const claim = await runTransaction(
+        ref(db, `rooms/${roomId}/collageProgress/completedSections/${currentSectionIndex}`),
+        (current) => (current == null ? localPlayerId : undefined),
+      );
+      if (!claim.committed) return; // Someone else won; the "beaten" effect moves us on.
 
       // Zoom out to reveal
       setRevealedSection(currentSectionIndex);
       setMpView('zoomout');
       sfx.reveal();
 
-      const updates: Record<string, unknown> = {};
-      const newScore = (room.players[localPlayerId]?.score || 0) + 1;
-      updates[`rooms/${roomId}/players/${localPlayerId}/score`] = newScore;
-      updates[`rooms/${roomId}/collageProgress/completedSections/${currentSectionIndex}`] = localPlayerId;
-      
-      // Clear current assignment
-      updates[`rooms/${roomId}/collageProgress/activeAssignments/${localPlayerId}`] = null;
-      updates[`rooms/${roomId}/players/${localPlayerId}/grid`] = null;
+      const completedSections = { ...room.collageProgress?.completedSections, [currentSectionIndex]: localPlayerId };
+      const next = pickNextSection(collage.sections.length, completedSections, room.collageProgress?.activeAssignments, localPlayerId);
 
-      // Find next available section
-      const allSections = collage.sections.map((_, i) => i);
-      const completed = Object.keys(room.collageProgress?.completedSections || {}).map(Number);
-      const active = Object.values(room.collageProgress?.activeAssignments || {}).filter(val => val !== null) as number[];
-      
-      completed.push(currentSectionIndex);
-
-      const available = allSections.filter(i => !completed.includes(i) && !active.includes(i));
-      
-      if (available.length > 0) {
-        updates[`rooms/${roomId}/collageProgress/activeAssignments/${localPlayerId}`] = available[0];
-      }
-
-      await update(ref(db), updates);
+      await update(ref(db), {
+        [`rooms/${roomId}/players/${localPlayerId}/score`]: (room.players[localPlayerId]?.score || 0) + 1,
+        [`rooms/${roomId}/players/${localPlayerId}/grid`]: null,
+        [`rooms/${roomId}/collageProgress/activeAssignments/${localPlayerId}`]: next,
+      });
 
       // After zoom-out animation, go back to matrix then zoom into next puzzle
       setTimeout(() => {
@@ -304,6 +300,37 @@ export default function Game() {
     if (masterpieceDone) sfx.fanfare();
   }, [masterpieceDone]);
 
+  // Masterpiece: when someone else finishes the section we were racing on (or
+  // we have nothing assigned while sections remain), jump to the next one.
+  const myMpSection = room?.collageProgress?.activeAssignments?.[localPlayerId];
+  const completedMap = room?.collageProgress?.completedSections;
+  useEffect(() => {
+    if (!room || !roomId || !collage || room.gameMode !== 'masterpiece' || room.state !== 'playing') return;
+    if (masterpieceDone || isSpectatingHost || (mpView !== 'matrix' && mpView !== 'playing')) return;
+    const mine = myMpSection ?? null;
+    const winner = mine !== null ? completedMap?.[mine] : undefined;
+    if (mine !== null && (winner === undefined || winner === localPlayerId)) return;
+
+    if (mine !== null && winner) {
+      setBeatenBy(room.players[winner]?.name || 'Otro jugador');
+      setRevealedSection(mine);
+      setMpView('zoomout');
+      sfx.error();
+      setTimeout(() => {
+        setRevealedSection(null);
+        setBeatenBy(null);
+        setMpView('matrix');
+      }, 2500);
+    }
+    const next = pickNextSection(collage.sections.length, completedMap, room.collageProgress?.activeAssignments, localPlayerId);
+    if (next !== mine) {
+      update(ref(db), {
+        [`rooms/${roomId}/collageProgress/activeAssignments/${localPlayerId}`]: next,
+        [`rooms/${roomId}/players/${localPlayerId}/grid`]: null,
+      });
+    }
+  }, [room, roomId, collage, masterpieceDone, isSpectatingHost, mpView, myMpSection, completedMap, localPlayerId]);
+
   if (!room) return <Loading text="Cargando partida..." />;
 
   const myPlayer = room.players[localPlayerId];
@@ -317,9 +344,17 @@ export default function Game() {
     const completedSections = room.collageProgress?.completedSections || {};
     const mySection = room.collageProgress?.activeAssignments?.[localPlayerId];
     const done = Object.keys(completedSections).length;
+    // Shrink the painting so it always fits on screen (TVs are wide but short).
+    const wide = viewport.width >= 768 && viewport.width > viewport.height;
+    const fit = Math.floor(Math.min(
+      (viewport.height * (wide ? 0.58 : 0.5)) / (collage.modulesY * collage.moduleSize),
+      (viewport.width * (wide && showScoreboard ? 0.5 : 0.9)) / (collage.modulesX * collage.moduleSize),
+    ));
+    pixelSize = Math.max(3, Math.min(wide ? Math.max(pixelSize, fit) : pixelSize, fit));
 
     return (
-      <div className="flex flex-col items-center gap-6 w-full">
+      <div className={clsx('flex items-center w-full', wide && showScoreboard ? 'flex-row justify-center gap-12' : 'flex-col gap-6')}>
+        <div className="flex flex-col items-center gap-6">
         <div
           className="relative p-2 rounded-2xl mx-auto bg-amber-900"
           style={{
@@ -369,10 +404,11 @@ export default function Game() {
           <div className="h-full bg-gradient-to-r from-amber-300 to-emerald-400 transition-all duration-700" style={{ width: `${(done / collage.sections.length) * 100}%` }} />
         </div>
         <div className="text-white font-display font-semibold -mt-3">{done} / {collage.sections.length} secciones</div>
+        </div>
 
         {/* Scoreboard */}
         {showScoreboard && (
-          <div className="w-full max-w-md card p-4">
+          <div className={clsx('card p-4', wide ? 'w-[22rem] shrink-0' : 'w-full max-w-md')}>
             <h4 className="text-lg font-bold text-slate-700 mb-3 flex items-center gap-2">
               <Trophy size={20} className="text-amber-500" /> Marcador
             </h4>
@@ -396,8 +432,8 @@ export default function Game() {
   // ============ HOST SPECTATOR ============
   if (isSpectatingHost) {
     return (
-      <div className="flex-1 flex flex-col items-center px-4 pb-10 pt-16">
-        <h2 className="title-outline text-4xl sm:text-5xl mb-6 text-center">{modeLabel}</h2>
+      <div className="flex-1 flex flex-col items-center px-4 pb-10 pt-16 md:landscape:pt-4 md:landscape:pb-4">
+        <h2 className="title-outline text-4xl sm:text-5xl mb-6 md:landscape:mb-4 text-center">{modeLabel}</h2>
 
         {sdTimeLeft !== null && (
           <div className={clsx('btn btn-danger text-5xl px-8 py-4 mb-8 pointer-events-none', sdTimeLeft <= 10 && 'animate-pulse')}>
@@ -437,7 +473,7 @@ export default function Game() {
           </div>
         )}
 
-        <button onClick={handleEndRound} className="mt-8 btn btn-light text-rose-500 text-sm">Forzar fin de ronda</button>
+        <button onClick={handleEndRound} className="mt-8 md:landscape:mt-4 btn btn-light text-rose-500 text-sm">Forzar fin de ronda</button>
       </div>
     );
   }
@@ -484,7 +520,9 @@ export default function Game() {
     if (mpView === 'zoomout') {
       return (
         <div className="flex-1 flex flex-col items-center justify-center px-4 py-10 gap-6 bg-slate-950/60 animate-zoom-in">
-          <h2 className="title-outline text-4xl text-amber-300">¡Sección revelada!</h2>
+          <h2 className="title-outline text-4xl text-amber-300 text-center">
+            {beatenBy ? `¡${beatenBy} la terminó primero!` : '¡Sección revelada!'}
+          </h2>
           {renderMasterpieceMatrix(8, true, true)}
         </div>
       );
@@ -493,12 +531,24 @@ export default function Game() {
     // mpView === 'playing'
     if (!puzzle) return <Loading text="Cargando puzle..." />;
 
+    const rivals = Object.entries(room.collageProgress?.activeAssignments || {})
+      .filter(([uid, idx]) => uid !== localPlayerId && idx === myAssignment)
+      .map(([uid]) => room.players[uid]?.name)
+      .filter(Boolean);
+
     return (
       <div className="flex-1 flex flex-col items-center pb-8 pt-16 px-2 animate-zoom-in">
         <div className="mb-4 text-center">
           <span className="chip bg-white text-violet-600 text-base shadow-lg">
             🎨 {collage.name} · Tu puzle #{(room.players[localPlayerId]?.score || 0) + 1}
           </span>
+          {rivals.length > 0 && (
+            <div className="mt-2">
+              <span className="chip bg-amber-300 text-amber-900 text-base shadow-lg animate-pop-in">
+                <Flag size={16} /> ¡Carrera! Compites contra {rivals.join(', ')}
+              </span>
+            </div>
+          )}
         </div>
         <PicrossBoard
           key={puzzle.id}

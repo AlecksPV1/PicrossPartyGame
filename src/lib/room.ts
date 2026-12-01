@@ -198,6 +198,34 @@ export async function submitPuzzle(roomId: string, playerId: string, finishedTim
   });
 }
 
+/**
+ * Next masterpiece section for a player: a free section if any is left,
+ * otherwise one that others are still solving (the one with the fewest
+ * racers), so nobody sits idle while the last sections get finished.
+ * The first to solve a shared section takes the point.
+ */
+export function pickNextSection(
+  totalSections: number,
+  completedSections: Record<number, string> | undefined,
+  activeAssignments: Record<string, number> | undefined,
+  playerId: string,
+): number | null {
+  const completed = new Set(Object.keys(completedSections || {}).map(Number));
+  const racers = new Map<number, number>();
+  for (const [uid, idx] of Object.entries(activeAssignments || {})) {
+    if (uid === playerId || idx === null || idx === undefined || completed.has(idx)) continue;
+    racers.set(idx, (racers.get(idx) || 0) + 1);
+  }
+  let best: number | null = null;
+  for (let i = 0; i < totalSections; i++) {
+    if (completed.has(i)) continue;
+    const count = racers.get(i) || 0;
+    if (count === 0) return i;
+    if (best === null || count < (racers.get(best) || 0)) best = i;
+  }
+  return best;
+}
+
 export async function startMasterpiece(roomId: string) {
   const roomRef = ref(db, `rooms/${roomId}`);
   const snap = await get(roomRef);
@@ -215,7 +243,6 @@ export async function startMasterpiece(roomId: string) {
   
   // Build initial assignments: each player gets one section
   const assignments: Record<string, number> = {};
-  let sectionIdx = 0;
   for (const uid of playerIds) {
     players[uid].vote = null;
     players[uid].finishedTime = null;
@@ -223,10 +250,9 @@ export async function startMasterpiece(roomId: string) {
     players[uid].grid = null;
     players[uid].score = 0;
     
-    if (sectionIdx < collage.sections.length) {
-      assignments[uid] = sectionIdx;
-      sectionIdx++;
-    }
+    // With more players than sections, the extra ones race on shared sections.
+    const next = pickNextSection(collage.sections.length, {}, assignments, uid);
+    if (next !== null) assignments[uid] = next;
   }
   
   await update(roomRef, {
